@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         아카라이브 만화 뷰어
 // @namespace    arca-gallery.local
-// @version      1.1.0
+// @version      1.2.0
 // @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
 // @match        https://arca.live/*
 // @match        https://www.arca.live/*
@@ -21,6 +21,26 @@
   const bodyOf = doc => doc.querySelector('.article-content') ||
     doc.querySelector('.article-body .fr-view, .article-body');
   let reader;
+  const videoPreviews = new Map();
+
+  function dropPreview(item) {
+    const video = videoPreviews.get(item);
+    if (!video) return;
+    videoPreviews.delete(item);
+    video.removeAttribute('src');
+    video.load();
+  }
+
+  function prepareVideo(item) {
+    if (!item || videoPreviews.has(item)) return;
+    if (videoPreviews.size >= 2) dropPreview(videoPreviews.keys().next().value);
+    const video = document.createElement('video');
+    video.playsInline = true;
+    video.muted = true;
+    video.preload = 'metadata';
+    videoPreviews.set(item, video);
+    video.src = item.urls[0];
+  }
 
   function prepare(item) {
     const img = new Image();
@@ -135,7 +155,8 @@
 
     function mount(index) {
       const item = items[index], slot = pages.children[index];
-      const media = item.preview || document.createElement(item.kind);
+      const media = videoPreviews.get(item) || item.preview || document.createElement(item.kind);
+      videoPreviews.delete(item);
       item.preview = null;
       if (item.kind === 'img') {
         media.fetchPriority = index === current ? 'high' : 'auto';
@@ -144,10 +165,11 @@
       } else if (item.kind === 'video') {
         media.controls = true;
         media.playsInline = true;
-        media.muted = item.muted;
+
         media.loop = item.loop;
-        media.autoplay = item.muted && item.loop;
-        media.preload = 'metadata';
+        media.autoplay = true;
+        media.muted = true;
+        media.preload = 'auto';
         if (item.poster) media.poster = item.poster;
       } else {
         media.title = '삽입 영상';
@@ -161,7 +183,8 @@
       };
       slot.replaceChildren(media);
       mounted.set(index, media);
-      if (media.src !== item.urls[0] || (media.complete && !media.naturalWidth)) media.src = item.urls[0];
+      if (media.src !== item.urls[0] || media.error || (media.complete && !media.naturalWidth)) media.src = item.urls[0];
+      if (item.kind === 'video') media.play().catch(() => {});
     }
 
     function update() {
@@ -185,6 +208,7 @@
         if (wanted(i) && !mounted.has(i)) mount(i);
       }
       if (navigator.connection?.saveData) return;
+      prepareVideo(items.slice(current + 1, current + 7).find(item => item.kind === 'video'));
       for (let i = current + 2; i < Math.min(items.length, current + 7); i++) {
         if (items[i].kind === 'img' && !items[i].preview) prepare(items[i]);
       }
@@ -241,7 +265,13 @@
         update();
       },
       fail() { message('게시글을 불러오지 못했어요.', true); },
-      close() { controller.abort(); dialog.close(); host.remove(); }
+      close() {
+        controller.abort();
+        for (const item of items) dropPreview(item);
+        for (const video of pages.querySelectorAll('video')) video.pause();
+        dialog.close();
+        host.remove();
+      }
     };
   }
 
@@ -258,6 +288,11 @@
   const cache = new Map();
   const visible = new Set();
   let timer, busy = false;
+  function discard(key) {
+    const entry = cache.get(key);
+    cache.delete(key);
+    entry?.promise.then(items => items.forEach(dropPreview), () => {});
+  }
   function schedule() {
     clearTimeout(timer);
     timer = setTimeout(warm, 300);
@@ -265,7 +300,7 @@
   async function warm() {
     if (busy || reader || document.hidden || navigator.connection?.saveData) return;
     const now = Date.now();
-    for (const [key, entry] of cache) if (now - entry.time > 120000) cache.delete(key);
+    for (const [key, entry] of cache) if (now - entry.time > 120000) discard(key);
     const link = [...visible].find(a => a.isConnected && !cache.has(a.href));
     if (!link) return;
     busy = true;
@@ -275,7 +310,7 @@
       const active = new Set([...visible].map(a => a.href));
       const oldest = [...cache.keys()].find(k => !active.has(k));
       if (!oldest) { busy = false; return; }
-      cache.delete(oldest);
+      discard(oldest);
     }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
@@ -283,6 +318,9 @@
     cache.set(key, {time:now, promise});
     try {
       const items = await promise;
+      if (!reader && visible.has(link) && videoPreviews.size < 2) {
+        prepareVideo(items.slice(0, 4).find(item => item.kind === 'video'));
+      }
       for (const item of items.filter(i => i.kind === 'img').slice(0, 4)) {
         if (reader || document.hidden || !link.isConnected || !visible.has(link)) break;
         const img = prepare(item);
