@@ -183,8 +183,11 @@ public final class GalleryActivity extends Activity {
         if (focus) immersive();
     }
     private void navigateBack() {
-        if (browser.canGoBack()) browser.goBack();
-        else finish();
+        browser.evaluateJavascript("Boolean(window.__arcaCloseGalleryPanel?.())", result -> {
+            if ("true".equals(result)) return;
+            if (browser.canGoBack()) browser.goBack();
+            else finish();
+        });
     }
     @Override public void onBackPressed() { navigateBack(); }
     @Override protected void onSaveInstanceState(Bundle out) {

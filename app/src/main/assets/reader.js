@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         아카라이브 만화 뷰어
 // @namespace    arca-gallery.local
-// @version      1.6.0
+// @version      1.7.0
 // @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
 // @match        https://arca.live/*
 // @match        https://www.arca.live/*
@@ -158,6 +158,33 @@
     footer {z-index:2} .panel input {font-size:16px}
     .status { z-index:1; margin:16px; text-align:center; color:#d7d9dc }
     .status a { display:block; margin:12px; color:#fff }
+
+    .tools, .page-tools {display:flex;align-items:center}
+    .tools button {padding:0 5px}
+    .page-tools {flex-direction:column;min-width:0}
+    .slider {width:100%;height:22px;margin:0;accent-color:#a6b5ff}
+    .options {bottom:72px;max-height:calc(100% - 88px);overflow:auto;min-width:min(265px,85vw)}
+    details summary {cursor:pointer;padding:12px 8px;font-weight:600;list-style:none}
+    details summary::after {content:'⌄';float:right}
+    details[open] summary::after {content:'⌃'}
+    .options details label {display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .options input {accent-color:#a6b5ff}
+    .layout-preview {display:block;text-align:center;font-size:24px;color:#b9c4ff}
+    .overview {position:absolute;inset:auto 0 0;z-index:5;background:#202126;border-radius:16px 16px 0 0;height:55%;display:flex;flex-direction:column;padding:0 8px 8px;box-sizing:border-box}
+    .overview.full {height:100%}
+    .overview header {display:flex;align-items:center;justify-content:space-between;touch-action:none}
+    .thumbs {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;overflow:auto;gap:6px;overscroll-behavior:contain}
+    .thumbs button {position:relative;aspect-ratio:3/4;background:#32343a;overflow:hidden;padding:0}
+    .thumbs [aria-current=true] {outline:3px solid #a6b5ff;outline-offset:-3px}
+    .thumbs img,.thumbs video {object-fit:cover;pointer-events:none}
+    .thumbs b {position:absolute;right:5px;bottom:5px;background:#181923dd;color:white;border-radius:7px;padding:2px 6px}
+    .pages.vertical {flex-direction:column;overflow:hidden auto;scroll-snap-type:y mandatory}
+    .pages.vertical section {width:100%;min-height:0;touch-action:pan-y}
+    .pages.free {scroll-snap-type:none}
+    .pages section.zoomed {touch-action:none}
+    .pages.unfit section {display:flex;overflow:auto;touch-action:pan-x pan-y}
+    .pages.unfit section img,.pages.unfit section video {width:auto;height:auto;min-width:auto;min-height:auto;margin:auto;flex:none}
+    @media(max-width:360px){footer {padding-inline:3px} nav {gap:0} .tools button,.back {padding-inline:3px}}
     [hidden] { display:none!important }
   `;
 
@@ -168,12 +195,21 @@
       <main><div class="pages"></div><div class="status" role="status"></div></main>
       <div class="panel options" hidden><button class="save">현재 미디어 저장</button><button class="save-all">전체 미디어 저장</button>
       <button class="article">게시글 보기</button><button class="comments">댓글 보기</button>
-      <label><input type="checkbox" class="keep"> 확대 화면 유지</label></div>
+      <details><summary>고급</summary><span class="layout-preview" aria-hidden="true"></span>
+      <label>방향 <select class="axis"><option value="x">가로</option><option value="y">세로</option></select></label>
+      <label>레이아웃 <select class="layout"><option value="1">한 장</option><option value="2">두 장</option><option value="auto">자동</option></select></label>
+      <label>표지는 한 장으로 <input class="cover" type="checkbox"></label>
+      <label>역방향 <input class="reverse" type="checkbox"></label>
+      <label>페이지 단위로 넘기기 <input class="snap" type="checkbox" checked></label>
+      <label>페이지 즉시 넘기기 <input class="instant" type="checkbox" checked></label>
+      <label>페이지를 화면에 맞추기 <input class="fit" type="checkbox" checked></label>
+      <label>확대 화면 유지 <input type="checkbox" class="keep"></label></details></div>
+      <aside class="overview" hidden aria-label="미디어 한눈에 보기"><header><button class="expand">전체 화면 ⌃</button><button class="dismiss">닫기</button></header><div class="thumbs"></div></aside>
       <form class="panel picker" hidden><label>페이지 <input type="number" inputmode="numeric" min="1" required></label>
       <button type="submit">이동</button><button type="button" class="cancel">취소</button></form>
-      <footer><button class="menu" aria-expanded="false">☰ 메뉴</button>
+      <footer><div class="tools"><button class="menu" aria-expanded="false">☰ 메뉴</button><button class="grid-button" aria-label="미디어 한눈에 보기">⊞</button></div><div class="page-tools"><input class="slider" type="range" min="1" step="1" aria-label="페이지 조절">
       <nav aria-label="미디어 이동"><button class="prev" aria-label="이전 항목">‹</button>
-      <button class="jump" aria-label="페이지 지정"><output aria-live="polite"></output></button><button class="next" aria-label="다음 항목">›</button></nav>
+      <button class="jump" aria-label="페이지 지정"><output aria-live="polite"></output></button><button class="next" aria-label="다음 항목">›</button></nav></div>
       <button class="back" aria-label="목록으로 돌아가기">‹ 목록</button></footer></dialog>`;
     document.body.append(host);
     const get = selector => root.querySelector(selector);
@@ -187,6 +223,125 @@
     const keep = get('.keep');
     try { keep.checked = localStorage.getItem('arcaGalleryKeepZoom') === '1'; } catch {}
     keep.onchange = () => { try { localStorage.setItem('arcaGalleryKeepZoom', keep.checked ? '1' : '0'); } catch {} };
+    const slider = get('.slider'), overview = get('.overview'), thumbs = get('.thumbs');
+    const settings = {};
+    for (const key of ['axis','layout','cover','reverse','snap','instant','fit']) {
+      const control = get('.' + key);
+      const checkbox = control.type === 'checkbox';
+      try {
+        const saved = localStorage.getItem('arcaGallery.' + key);
+        if (saved !== null) {
+          if (checkbox) control.checked = saved === 'true';
+          else if ([...control.options].some(option => option.value === saved)) control.value = saved;
+        }
+      } catch {}
+      function read() { settings[key] = checkbox ? control.checked : control.value; }
+      read();
+      control.onchange = () => {
+        read();
+        try { localStorage.setItem('arcaGallery.' + key, String(settings[key])); } catch {}
+        arrange();
+      };
+    }
+    let groups = [], groupOf = [], position = [], groupIndex = 0;
+    const vertical = () => settings.axis === 'y';
+    const extent = () => vertical() ? pages.clientHeight : pages.clientWidth;
+    function arrange() {
+      const dual = settings.layout === '2' || (settings.layout === 'auto' && pages.clientWidth > pages.clientHeight);
+      pages.classList.toggle('vertical', vertical());
+      pages.classList.toggle('free', !settings.snap);
+      pages.classList.toggle('unfit', !settings.fit);
+      get('.layout-preview').textContent = (vertical() ? (settings.reverse ? '↑' : '↓') : (settings.reverse ? '←' : '→')) + (dual ? ' ▯▯' : ' ▯');
+      get('.cover').disabled = !dual;
+      groups = []; groupOf = []; position = [];
+      for (let i = 0; i < items.length;) {
+        const size = dual && !(i === 0 && settings.cover) ? Math.min(2,items.length-i) : 1;
+        groups.push(Array.from({length:size}, (_,j) => i+j));
+        i += size;
+      }
+      groups.forEach((indices,g) => {
+        const physical = settings.reverse ? groups.length-1-g : g;
+        position[g] = physical;
+        indices.forEach((i,j) => {
+          groupOf[i] = g;
+          const slot = pages.children[i];
+          const order = settings.reverse ? indices.length-1-j : j;
+          slot.style.order = physical*2+order;
+          slot.style.flexBasis = (100/indices.length)+'%';
+          slot.style.scrollSnapAlign = order === 0 ? 'start' : 'none';
+        });
+      });
+      groupIndex = groupOf[current] || 0;
+      scrollGroup(groupIndex,false);
+      update();
+    }
+    function scrollGroup(g,animate) {
+      if (!groups[g]) return;
+      const offset = position[g] * extent();
+      pages.scrollTo({left:vertical()?0:offset,top:vertical()?offset:0,behavior:animate && !settings.instant?'smooth':'instant'});
+    }
+    function select(i) {
+      if (i !== current) {
+        const old = mounted.get(current);
+        if (old) old.style.transform = '';
+        pages.children[current]?.classList.remove('zoomed');
+        if (!keep.checked) zoom = 1;
+        panX = panY = 0;
+      }
+      current = i;
+      groupIndex = groupOf[i] || 0;
+      update();
+    }
+    function jump(i,animate=true) {
+      if (!items[i]) return;
+      select(i);
+      scrollGroup(groupIndex,animate);
+    }
+    slider.oninput = () => jump(slider.valueAsNumber-1,false);
+    function expand(full) {
+      overview.classList.toggle('full',full);
+      get('.expand').textContent = full ? '줄이기 ⌄' : '전체 화면 ⌃';
+    }
+    get('.expand').onclick = () => expand(!overview.classList.contains('full'));
+    get('.dismiss').onclick = closePanels;
+    const handle = get('.overview header');
+    let handleY;
+    handle.onpointerdown = e => { handleY = e.clientY; };
+    handle.onpointerup = e => {
+      if (Math.abs(e.clientY-handleY)>35) expand(e.clientY < handleY);
+    };
+    get('.grid-button').onclick = () => {
+      closePanels(); expand(false); overview.hidden = false;
+      const fragment = document.createDocumentFragment();
+      items.forEach((item,i) => {
+        const button = document.createElement('button');
+        button.setAttribute('aria-label',(i+1)+'페이지');
+        button.setAttribute('aria-current', String(i===current));
+        if (item.kind === 'img' || item.poster || item.urls[0].includes('youtube')) {
+          const img = new Image(); img.loading = 'lazy'; img.alt = '';
+          img.src = item.poster || (item.kind === 'img' ? item.urls[0] : 'https://i.ytimg.com/vi/'+new URL(item.urls[0]).pathname.split('/').pop()+'/hqdefault.jpg');
+          button.append(img);
+        } else if (item.kind === 'video') {
+          const video = document.createElement('video'); video.muted = true; video.playsInline = true;
+          video.preload = 'none'; video.dataset.src = item.urls[0]; button.append(video);
+        } else button.textContent = '▶ 영상';
+        const number = document.createElement('b'); number.textContent = i+1; button.append(number);
+        button.onclick = () => { closePanels(); jump(i,false); };
+        fragment.append(button);
+      });
+      thumbs.replaceChildren(fragment);
+      thumbObserver = new IntersectionObserver(entries => {
+        for (const entry of entries) if (entry.isIntersecting) {
+          const video = entry.target; video.preload = 'metadata'; video.src = video.dataset.src;
+          thumbObserver?.unobserve(video);
+        }
+      }, {root:thumbs});
+      for (const video of thumbs.querySelectorAll('video')) thumbObserver.observe(video);
+      thumbs.children[current]?.scrollIntoView({block:'nearest'});
+    };
+    let thumbObserver;
+    const resize = new ResizeObserver(arrange);
+    resize.observe(pages);
     function drawZoom() {
       const media = mounted.get(current);
       if (!media || media.localName === 'iframe') return;
@@ -197,7 +352,9 @@
       pages.children[current].classList.toggle('zoomed',zoom > 1);
     }
     function closePanels() {
-      get('.options').hidden = get('.picker').hidden = true;
+      get('.options').hidden = get('.picker').hidden = overview.hidden = true;
+      thumbObserver?.disconnect();
+      thumbs.replaceChildren();
       get('.menu').setAttribute('aria-expanded','false');
     }
     get('.menu').onclick = () => {
@@ -218,7 +375,7 @@
     get('.picker').onsubmit = e => {
       e.preventDefault();
       const n = get('.picker input').valueAsNumber;
-      if (Number.isInteger(n) && n >= 1 && n <= items.length) { closePanels(); step(n - 1 - current); }
+      if (Number.isInteger(n) && n >= 1 && n <= items.length) { closePanels(); jump(n - 1); }
     };
     function openArticle(comments) {
       const dest = new URL(url);
@@ -330,12 +487,15 @@
     function update() {
       get('.save').disabled = !items[current]?.download;
       get('.save-all').disabled = !items.some(item => item.download);
-      prev.disabled = current === 0;
-      next.disabled = current >= items.length - 1;
+      slider.max = Math.max(1,items.length); slider.value = current+1;
+      slider.hidden = !items.length; slider.disabled = items.length < 2;
+      get('.grid-button').disabled = !items.length;
+      prev.disabled = groupIndex === 0;
+      next.disabled = groupIndex >= groups.length - 1;
       count.textContent = items.length ? `${current + 1} / ${items.length}` : '';
       get('nav').hidden = !items.length;
       // Keep neighbors ready without starting other video players.
-      const wanted = i => i === current || (Math.abs(i - current) === 1 && items[i].kind === 'img');
+      const wanted = i => groupOf[i] === groupIndex || (Math.abs(i - current) === 1 && items[i].kind === 'img');
       for (const [i, media] of mounted) {
         if (wanted(i)) continue;
         if (media.localName === 'video') {
@@ -346,7 +506,7 @@
         pages.children[i].replaceChildren();
         mounted.delete(i);
       }
-      for (let i = Math.max(0, current - 1); i <= Math.min(items.length - 1, current + 1); i++) {
+      for (let i = Math.max(0, current - 2); i <= Math.min(items.length - 1, current + 2); i++) {
         if (wanted(i) && !mounted.has(i)) mount(i);
       }
       drawZoom();
@@ -355,27 +515,23 @@
     }
 
     function step(delta) {
-      const target = Math.max(0, Math.min(items.length - 1, current + delta));
-      pages.scrollTo({left:target * pages.clientWidth, behavior:'auto'});
+      const group = groups[groupIndex + delta];
+      if (group) jump(group[0]);
     }
     pages.addEventListener('click', event => {
-      if (!get('.options').hidden || !get('.picker').hidden) { closePanels(); return; }
+      if (!overview.hidden || !get('.options').hidden || !get('.picker').hidden) { closePanels(); return; }
       if (performance.now() < suppressTap) return;
       const slot = event.target.closest('section');
-      if (items[current]?.kind !== 'img' || slot !== pages.children[current] || event.button !== 0) return;
+      if (!slot || event.target.localName !== 'img' || event.button !== 0) return;
       const bounds = pages.getBoundingClientRect();
-      step(event.clientX < bounds.left + bounds.width / 2 ? -1 : 1);
+      const before = vertical() ? event.clientY < bounds.top+bounds.height/2 : event.clientX < bounds.left+bounds.width/2;
+      step(before !== settings.reverse ? -1 : 1);
     });
     pages.addEventListener('scroll', () => {
-      if (!pages.clientWidth || !items.length) return;
-      const i = Math.max(0, Math.min(items.length - 1, Math.round(pages.scrollLeft / pages.clientWidth)));
-      if (i !== current) {
-        const old = mounted.get(current);
-        if (old) old.style.transform = '';
-        pages.children[current].classList.remove('zoomed');
-        if (!keep.checked) zoom = 1;
-        panX = panY = 0; current = i; update();
-      }
+      if (!extent() || !groups.length) return;
+      const index = Math.max(0,Math.min(groups.length-1,Math.round((vertical()?pages.scrollTop:pages.scrollLeft)/extent())));
+      const logical = settings.reverse ? groups.length-1-index : index;
+      if (logical !== groupIndex) select(groups[logical][0]);
     }, {passive:true});
     const distance = t => Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
     pages.addEventListener('touchstart', e => {
@@ -405,7 +561,7 @@
         const dx=e.changedTouches[0].clientX-gesture.x, dy=e.changedTouches[0].clientY-gesture.y;
         const edge=pages.clientWidth*(zoom-1)/2;
         if (Math.abs(dx)>60 && Math.abs(dx)>Math.abs(dy) &&
-            ((dx<0 && gesture.panX<=-edge+2) || (dx>0 && gesture.panX>=edge-2))) step(dx<0?1:-1);
+            ((dx<0 && gesture.panX<=-edge+2) || (dx>0 && gesture.panX>=edge-2))) step((dx<0?1:-1)*(settings.reverse?-1:1));
       }
       if (!e.touches.length) gesture = null;
     });
@@ -416,7 +572,7 @@
     const bar = get('footer');
     let touchStart;
     bar.addEventListener('touchstart', e => {
-      touchStart = e.touches.length === 1 ? e.touches[0] : null;
+      touchStart = e.target !== slider && e.touches.length === 1 ? e.touches[0] : null;
     }, {passive:true});
     bar.addEventListener('touchcancel', () => { touchStart = null; });
     bar.addEventListener('touchend', e => {
@@ -426,18 +582,22 @@
       touchStart = null;
       if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
         e.preventDefault();
-        step(dx < 0 ? 1 : -1);
+        step((dx < 0 ? 1 : -1)*(settings.reverse?-1:1));
       }
     }, {passive:false});
     get('.back').onclick = leave;
-    dialog.addEventListener('cancel', e => { e.preventDefault(); if (!get('.options').hidden || !get('.picker').hidden) closePanels(); else leave(); });
+    dialog.addEventListener('cancel', e => { e.preventDefault(); if (!overview.hidden || !get('.options').hidden || !get('.picker').hidden) closePanels(); else leave(); });
     dialog.addEventListener('keydown', e => {
-      if (['video','input'].includes(e.composedPath()[0]?.localName)) return;
+      if (['video','input','select'].includes(e.composedPath()[0]?.localName)) return;
       if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
         e.preventDefault();
-        step(e.key === 'ArrowLeft' ? -1 : 1);
+        step((e.key === 'ArrowLeft' ? -1 : 1)*(settings.reverse?-1:1));
       }
     });
+    window.__arcaCloseGalleryPanel = () => {
+      if (overview.hidden && get('.options').hidden && get('.picker').hidden) return false;
+      closePanels(); return true;
+    };
     message('불러오는 중…');
     update();
     dialog.showModal();
@@ -448,6 +608,7 @@
         const fragment = document.createDocumentFragment();
         for (const _ of items) fragment.append(document.createElement('section'));
         pages.replaceChildren(fragment);
+        arrange();
         message(items.length ? '' : '이 글에는 이미지나 영상이 없어요.');
         update();
         if (!navigator.connection?.saveData) {
@@ -457,6 +618,7 @@
       },
       fail() { message('게시글을 불러오지 못했어요.', true); },
       close() {
+        delete window.__arcaCloseGalleryPanel; resize.disconnect(); closePanels();
         controller.abort();
         for (const item of items) {
           dropPreview(item);
