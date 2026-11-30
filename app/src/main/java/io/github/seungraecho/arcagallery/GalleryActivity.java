@@ -31,6 +31,8 @@ import java.nio.charset.StandardCharsets;
 
 public final class GalleryActivity extends Activity {
     private WebView browser;
+    private boolean galleryVisible;
+    private int modeRevision;
     private FrameLayout screen;
     private String lastUrl = "https://arca.live/";
     private long lastLoss = -30000L;
@@ -51,7 +53,7 @@ public final class GalleryActivity extends Activity {
         screen.addView(retry, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         retry.setOnClickListener(v -> { if (failedUrl != null) browser.loadUrl(failedUrl); });
         setContentView(screen);
-        immersive();
+        applySystemBars();
 
         try (InputStream in = getAssets().open("reader.js")) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -73,6 +75,16 @@ public final class GalleryActivity extends Activity {
     private void createBrowser() {
         browser = new WebView(this);
         screen.addView(browser, 0);
+        resetReaderMode();
+        browser.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
+                if ("arca-gallery:visibility".equals(message.message())) {
+                    syncReaderMode(browser);
+                    return true;
+                }
+                return super.onConsoleMessage(message);
+            }
+        });
         WebSettings settings = browser.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -101,6 +113,7 @@ public final class GalleryActivity extends Activity {
             }
 
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                resetReaderMode();
                 failedUrl = null;
                 retry.setVisibility(View.GONE);
                 view.setVisibility(View.VISIBLE);
@@ -140,6 +153,7 @@ public final class GalleryActivity extends Activity {
 
             @Override public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError error) {
                 if (!req.isForMainFrame() || !isArca(req.getUrl())) return;
+                resetReaderMode();
                 failedUrl = req.getUrl().toString();
                 view.setVisibility(View.INVISIBLE);
                 retry.setVisibility(View.VISIBLE);
@@ -210,13 +224,31 @@ public final class GalleryActivity extends Activity {
 
     private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
 
-    private void immersive() {
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN |
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    private void resetReaderMode() {
+        modeRevision++;
+        galleryVisible = false;
+        applySystemBars();
+    }
+
+    private void syncReaderMode(WebView view) {
+        String page = view.getUrl();
+        if (page == null || !isArca(Uri.parse(page)) || failedUrl != null) return;
+        int revision = ++modeRevision;
+        view.evaluateJavascript("Boolean(window.__arcaGalleryIsVisible?.())", result -> {
+            if (view != browser || revision != modeRevision || isDestroyed()) return;
+            galleryVisible = "true".equals(result);
+            applySystemBars();
+        });
+    }
+
+    private void applySystemBars() {
+        int flags = View.SYSTEM_UI_FLAG_FULLSCREEN;
+        if (galleryVisible) flags |= View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+        getWindow().getDecorView().setSystemUiVisibility(flags);
     }
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
-        if (focus) immersive();
+        if (focus) applySystemBars();
     }
     private void navigateBack() {
         browser.evaluateJavascript("Boolean(window.__arcaCloseGalleryPanel?.())", result -> {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         아카라이브 만화 뷰어
 // @namespace    arca-gallery.local
-// @version      2.1.0
+// @version      2.1.1
 // @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
 // @match        https://arca.live/*
 // @match        https://www.arca.live/*
@@ -829,6 +829,8 @@
     message('불러오는 중…', false, true);
     update();
     dialog.showModal();
+    window.__arcaGalleryIsVisible = () => dialog.open && host.isConnected;
+    console.info('arca-gallery:visibility');
     return {
       signal:controller.signal,
       show(mediaItems, start = 0) {
@@ -872,6 +874,8 @@
         }
         for (const video of pages.querySelectorAll('video')) video.pause();
         dialog.close();
+        delete window.__arcaGalleryIsVisible;
+        console.info('arca-gallery:visibility');
         host.remove();
       }
     };
@@ -1177,6 +1181,7 @@
     items.title = titleOf(document);
     reader.show(items);
   }
+  window.addEventListener('pageshow', () => console.info('arca-gallery:visibility'));
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
   else start();
 })();
