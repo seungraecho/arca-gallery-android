@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         아카라이브 만화 뷰어
 // @namespace    arca-gallery.local
-// @version      1.4.0
+// @version      1.5.0
 // @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
 // @match        https://arca.live/*
 // @match        https://www.arca.live/*
@@ -47,6 +47,17 @@
     img.fetchPriority = 'low';
     item.preview = img;
     img.src = item.urls[0];
+    return img;
+  }
+
+  function prepareSmall(item) {
+    const url = new URL('https://wsrv.nl/');
+    url.search = new URLSearchParams({url:item.urls[0], w:'480', output:'webp', q:'75'});
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.fetchPriority = 'low';
+    item.small = img;
+    img.src = url.href;
     return img;
   }
 
@@ -153,6 +164,32 @@
     const controller = new AbortController();
     let items = [], current = 0;
     const mounted = new Map();
+    let nextPhoto = 0;
+
+    async function preloadPhotos() {
+      while (!controller.signal.aborted && nextPhoto < items.length) {
+        const index = nextPhoto++;
+        const item = items[index];
+        if (item.kind !== 'img' || mounted.has(index) || item.preview || item.small) continue;
+        const loaders = item.proxyEligible ? [prepareSmall, prepare] : [prepare];
+        for (const load of loaders) {
+          if (controller.signal.aborted || mounted.has(index)) break;
+          const img = load(item);
+          let timeout;
+          try {
+            await Promise.race([img.decode(), new Promise((_, reject) => {
+              timeout = setTimeout(() => reject(Error('Image load timeout')), 45000);
+            })]);
+            break;
+          } catch {
+            if (img.isConnected) break;
+            img.removeAttribute('src');
+            if (item.small === img) item.small = null;
+            if (item.preview === img) item.preview = null;
+          } finally { clearTimeout(timeout); }
+        }
+      }
+    }
 
     function message(text, original = false) {
       status.textContent = text;
@@ -240,9 +277,6 @@
       }
       if (navigator.connection?.saveData) return;
       prepareVideo(items.slice(current + 1, current + 7).find(item => item.kind === 'video'));
-      for (let i = current + 2; i < Math.min(items.length, current + 7); i++) {
-        if (items[i].kind === 'img' && !items[i].small && !items[i].preview) prepare(items[i]);
-      }
     }
 
     function step(delta) {
@@ -300,11 +334,20 @@
         pages.replaceChildren(fragment);
         message(items.length ? '' : '이 글에는 이미지나 영상이 없어요.');
         update();
+        if (!navigator.connection?.saveData) {
+          preloadPhotos();
+          setTimeout(preloadPhotos, 0);
+        }
       },
       fail() { message('게시글을 불러오지 못했어요.', true); },
       close() {
         controller.abort();
-        for (const item of items) dropPreview(item);
+        for (const item of items) {
+          dropPreview(item);
+          for (const img of [item.preview, item.small]) {
+            if (img && !img.isConnected && !img.complete) img.removeAttribute('src');
+          }
+        }
         for (const video of pages.querySelectorAll('video')) video.pause();
         dialog.close();
         host.remove();
@@ -330,13 +373,8 @@
     while (!reader && !document.hidden && transforming < 2 && transforms.length) {
       const {item, link, entry} = transforms.shift();
       if (!visible.has(link) || cache.get(link.href) !== entry) continue;
-      const url = new URL('https://wsrv.nl/');
-      url.search = new URLSearchParams({url:item.urls[0], w:'480', output:'webp', q:'75'});
-      const img = new Image();
-      img.referrerPolicy = 'no-referrer';
-      item.small = img;
+      const img = prepareSmall(item);
       transforming++;
-      img.src = url.href;
       const timeout = setTimeout(() => { if (!img.isConnected) img.removeAttribute('src'); }, 45000);
       img.decode().catch(() => { if (!img.isConnected) item.small = null; }).finally(() => {
         clearTimeout(timeout);
