@@ -39,8 +39,9 @@ public final class GalleryActivity extends Activity {
     private Button retry;
     private String script;
     private String failedUrl;
-    private JSONObject pendingSave;
-    private String saveReferrer;
+    private final java.util.ArrayList<Runnable> awaitingStorage = new java.util.ArrayList<>();
+    private final java.util.concurrent.ExecutorService downloadWorkers =
+        java.util.concurrent.Executors.newFixedThreadPool(2);
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -97,9 +98,10 @@ public final class GalleryActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 if (!req.isForMainFrame()) return false;
                 Uri uri = req.getUrl();
-                if ("arcagallery://save".equals(uri.toString())) {
+                if ("arcagallery".equals(uri.getScheme()) && "save".equals(uri.getHost())) {
+                    String id = uri.getLastPathSegment();
                     String page = view.getUrl();
-                    if (req.hasGesture() && page != null && isArca(Uri.parse(page))) readDownloads(page);
+                    if (req.hasGesture() && page != null && isArca(Uri.parse(page)) && id != null && id.matches("[a-f0-9]{32}")) readDownloads(page,id);
                     return true;
                 }
                 if (isArca(uri)) return false;
@@ -166,15 +168,24 @@ public final class GalleryActivity extends Activity {
             ("arca.live".equals(uri.getHost()) || "www.arca.live".equals(uri.getHost()));
     }
 
-    private void readDownloads(String page) {
-        browser.evaluateJavascript("(()=>{const d=window.__arcaGalleryDownloads;delete window.__arcaGalleryDownloads;return d})()", json -> {
+    private void readDownloads(String page, String id) {
+        String key = JSONObject.quote(id);
+        String script = "(()=>{const q=window.__arcaGalleryDownloads;const d=q?.get("+key+");q?.delete("+key+");return d})()";
+        final String agent = browser.getSettings().getUserAgentString();
+        browser.evaluateJavascript(script, json -> {
             try {
-                pendingSave = new JSONObject(json);
-                saveReferrer = page;
+                JSONObject payload = new JSONObject(json);
+                JSONArray files = payload.getJSONArray("files");
+                int skipped = payload.optInt("skipped");
+                String post = Uri.parse(page).getLastPathSegment();
+                String batch = "arca-" + (post != null && post.matches("[0-9]+") ? post : "media") + "-" + id;
+                Runnable submit = () -> downloadWorkers.execute(() -> enqueueDownloads(files, skipped, batch, agent));
+                if (isDestroyed()) return;
                 if (android.os.Build.VERSION.SDK_INT < 29 &&
                         checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 41);
-                } else enqueueDownloads();
+                    awaitingStorage.add(submit);
+                    if (awaitingStorage.size() == 1) requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE},41);
+                } else submit.run();
             } catch (JSONException e) { toast("저장할 미디어를 찾지 못했어요."); }
         });
     }
@@ -182,18 +193,13 @@ public final class GalleryActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
         if (code != 41) return;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) enqueueDownloads();
-        else { pendingSave = null; toast("다운로드 폴더에 저장하려면 저장 권한이 필요해요."); }
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            for (Runnable submit : awaitingStorage) submit.run();
+        } else toast("다운로드 폴더에 저장하려면 저장 권한이 필요해요.");
+        awaitingStorage.clear();
     }
 
-    private void enqueueDownloads() {
-        if (pendingSave == null) return;
-        JSONArray files = pendingSave.optJSONArray("files");
-        int skipped = pendingSave.optInt("skipped");
-        pendingSave = null;
-        if (files == null) return;
-        String post = Uri.parse(saveReferrer).getLastPathSegment();
-        String batch = "arca-" + (post != null && post.matches("[0-9]+") ? post : "media") + "-" + System.currentTimeMillis();
+    private void enqueueDownloads(JSONArray files, int skipped, String batch, String agent) {
         int saved = 0;
         DownloadManager manager = (DownloadManager)getSystemService(DOWNLOAD_SERVICE);
         for (int i = 0; i < files.length(); i++) {
@@ -208,7 +214,7 @@ public final class GalleryActivity extends Activity {
             try {
                 DownloadManager.Request request = new DownloadManager.Request(uri);
                 request.setTitle(name);
-                request.addRequestHeader("User-Agent", browser.getSettings().getUserAgentString());
+                request.addRequestHeader("User-Agent", agent);
                 request.addRequestHeader("Referer", "https://arca.live/");
                 String cookie = CookieManager.getInstance().getCookie(uri.toString());
                 if (cookie != null && !cookie.isEmpty()) request.addRequestHeader("Cookie", cookie);
@@ -219,7 +225,8 @@ public final class GalleryActivity extends Activity {
             } catch (RuntimeException e) { /* Continue saving the remaining pages. */ }
         }
         int excluded = skipped + files.length() - saved;
-        toast("다운로드 " + saved + "개 요청" + (excluded > 0 ? " · 제외 " + excluded + "개" : ""));
+        String summary = "다운로드 " + saved + "개 요청" + (excluded > 0 ? " · 제외 " + excluded + "개" : "");
+        runOnUiThread(() -> toast(summary));
     }
 
     private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
@@ -266,6 +273,7 @@ public final class GalleryActivity extends Activity {
     @Override protected void onResume() { super.onResume(); browser.onResume(); }
     @Override protected void onDestroy() {
         ((FrameLayout) browser.getParent()).removeView(browser);
+        downloadWorkers.shutdown();
         browser.destroy();
         super.onDestroy();
     }

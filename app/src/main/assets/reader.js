@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         아카라이브 만화 뷰어
 // @namespace    arca-gallery.local
-// @version      2.1.1
+// @version      2.1.2
 // @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
 // @match        https://arca.live/*
 // @match        https://www.arca.live/*
@@ -18,6 +18,14 @@
 
   const postPath = /^\/b\/[^/]+\/\d+\/?$/;
   const stateKey = '__arcaMediaReader';
+  // Saved choice from the gallery menu: open posts as regular arca.live articles instead of the gallery.
+  const articleModeKey = 'arcaGallery.articleMode';
+  function articleMode() {
+    try { return localStorage.getItem(articleModeKey) === 'true'; } catch { return false; }
+  }
+  function setArticleMode(on) {
+    try { localStorage.setItem(articleModeKey, String(on)); } catch {}
+  }
   const bodyOf = doc => doc.querySelector('.article-content') ||
     doc.querySelector('.article-body .fr-view, .article-body');
   let reader;
@@ -189,7 +197,13 @@
     .grab::before { content:''; width:40px; height:4px; border-radius:2px; background:#ffffff40 }
     .options { overflow:auto; overscroll-behavior:contain }
     .actions { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; padding:4px 0 10px; border-bottom:1px solid #ffffff14 }
-    .actions button { display:flex; flex-direction:column; align-items:center; gap:6px; padding:10px 2px; font-size:12px; color:#d7d9dc; background:#ffffff0d }
+    .actions button { position:relative; display:flex; flex-direction:column; align-items:center; gap:6px; padding:10px 2px; font-size:12px; color:#d7d9dc; background:#ffffff0d }
+    .actions button[aria-pressed] { box-shadow:inset 0 0 0 1px #ffffff26 }
+    .actions button[aria-pressed=true] { background:#a6b5ff2e; box-shadow:inset 0 0 0 1.5px #a6b5ff; color:#fff }
+    .actions button[aria-pressed]::after { content:''; position:absolute; top:6px; right:6px; width:14px; height:14px; box-sizing:border-box;
+      border:1.5px solid #ffffff66; border-radius:4px }
+    .actions button[aria-pressed=true]::after { content:'✓'; border-color:#a6b5ff; background:#a6b5ff; color:#11131a;
+      font-size:11px; line-height:11px; font-weight:700; text-align:center }
     .actions svg { width:24px; height:24px; fill:none; stroke:#c9d1ff; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
     .options h2 { margin:14px 4px 4px; font-size:13px; font-weight:600; color:#9aa0aa }
     .field, .switch { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:48px; padding:0 4px }
@@ -261,7 +275,7 @@
       <div class="actions">
       <button class="save">${icon('M12 4v11M7 10l5 5 5-5M5 20h14')}이 장 저장</button>
       <button class="save-all">${icon('M12 3v9M8 8l4 4 4-4M5 15v4h14v-4')}전체 저장</button>
-      <button class="article">${icon('M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5')}게시글</button>
+      <button class="article" aria-pressed="false" title="켜면 목록에서 글을 아카라이브 게시글 화면으로 엽니다">${icon('M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5')}게시글로 보기</button>
       <button class="comments">${icon('M5 5h14v10H10l-4 4v-4H5z')}댓글</button></div>
       <h2>보기 설정</h2>
       <div class="field"><span>넘기는 방향</span><div class="seg" data-for="axis" role="group" aria-label="넘기는 방향"><button value="x">가로</button><button value="y">세로</button></div>
@@ -505,14 +519,24 @@
       dest.hash = comments ? 'comment' : '';
       location.replace(dest.href);
     }
-    get('.article').onclick = () => openArticle(false);
+    // A saved switch: on, posts open as regular arca.live articles; off, they open in this gallery.
+    const articleToggle = get('.article');
+    articleToggle.setAttribute('aria-pressed', String(articleMode()));
+    articleToggle.onclick = () => {
+      const on = !articleMode();
+      setArticleMode(on);
+      articleToggle.setAttribute('aria-pressed', String(on));
+      if (on) openArticle(false);
+    };
     get('.comments').onclick = () => openArticle(true);
     function save(all) {
       const files = items.map((item,i) => ({url:item.download, page:i+1})).filter(f => f.url && (all || f.page === current+1));
       closePanels();
       if (!files.length) return;
-      window.__arcaGalleryDownloads = {files, skipped:all ? items.length-files.length : 0};
-      location.href = 'arcagallery://save';
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
+      const requests = window.__arcaGalleryDownloads || (window.__arcaGalleryDownloads = new Map());
+      requests.set(id,{files, skipped:all ? items.length-files.length : 0});
+      location.href = 'arcagallery://save/' + id;
     }
     get('.save').onclick = () => save(false);
     get('.save-all').onclick = () => save(true);
@@ -1001,11 +1025,14 @@
       button.setAttribute('aria-label', `${index + 1}페이지부터 보기`);
       const img = new Image();
       img.alt = '';
-      img.loading = 'lazy';
+      const bounds = link.getBoundingClientRect();
+      const onScreen = bounds.bottom > 0 && bounds.top < innerHeight;
+      img.loading = onScreen ? 'eager' : 'lazy';
+      img.fetchPriority = onScreen ? 'high' : 'auto';
       img.decoding = 'async';
       img.draggable = false;
       button.classList.add('arca-loading');
-      const loaded = () => button.classList.remove('arca-loading');
+      const loaded = () => { button.classList.remove('arca-loading'); schedule(); };
       img.addEventListener('load', loaded);
       img.addEventListener('error', () => { if (!img.onerror) loaded(); });
       const sources = item.kind === 'img' ? item.urls : [item.poster];
@@ -1034,23 +1061,22 @@
   }
   function schedule() {
     clearTimeout(timer);
-    timer = setTimeout(warm, 300);
+    timer = setTimeout(warm, 40);
   }
   async function warm() {
     if (busy >= 2 || reader || document.hidden || navigator.connection?.saveData) return;
-    runTransforms();
     const now = Date.now();
     for (const [key, entry] of cache) if (now - entry.time > 120000) discard(key);
     const link = [...visible].filter(a => a.isConnected && !cache.has(a.href))
       .sort((a,b) => a.getBoundingClientRect().top-b.getBoundingClientRect().top)[0];
-    if (!link) return;
+    if (!link) { void prepareNextListMedia(); return; }
 
     const key = link.href;
     // Only keep the nearest candidates. Avoid repeatedly evicting visible links.
     if (cache.size >= 16) {
       const active = new Set([...visible].map(a => a.href));
       const oldest = [...cache.keys()].find(k => !active.has(k));
-      if (!oldest) return;
+      if (!oldest) { void prepareNextListMedia(); return; }
       discard(oldest);
     }
     const controller = new AbortController();
@@ -1066,6 +1092,25 @@
       const items = await promise;
       await ordered;
       if (reader) return;
+      const entry = cache.get(key);
+      if (entry) entry.prepareMedia = () => prepareListMedia(items,link);
+    } catch { /* A foreground tap retries failed background requests. */ }
+    finally { clearTimeout(timeout); busy--; schedule(); }
+  }
+  let preparingListMedia = false;
+  async function prepareNextListMedia() {
+    if (preparingListMedia || busy || reader || document.hidden || navigator.connection?.saveData) return;
+    if ([...visible].some(link => link.getBoundingClientRect().bottom > 0 &&
+        link.getBoundingClientRect().top < innerHeight &&
+        [...link.querySelectorAll('.arca-strip img')].some(img => !img.complete))) return;
+    const entry = [...visible].map(link => cache.get(link.href)).find(entry => entry?.prepareMedia);
+    if (!entry) return;
+    preparingListMedia = true;
+    const prepare = entry.prepareMedia;
+    delete entry.prepareMedia;
+    try { await prepare(); } finally { preparingListMedia = false; schedule(); }
+  }
+  async function prepareListMedia(items,link) {
       const firstImages = items.filter(i => i.kind === 'img').slice(0, 4);
       for (const item of firstImages.filter(i => i.proxyEligible)) transforms.push({item, link, entry:cache.get(key)});
       runTransforms();
@@ -1078,8 +1123,6 @@
         const limit = setTimeout(() => { if (item.preview === img) { item.preview = null; img.removeAttribute('src'); } }, 8000);
         try { await img.decode(); } catch {} finally { clearTimeout(limit); }
       }
-    } catch { /* A foreground tap retries failed background requests. */ }
-    finally { clearTimeout(timeout); busy--; schedule(); }
   }
   function watchList() {
     if (postPath.test(location.pathname) || navigator.connection?.saveData) return;
@@ -1134,6 +1177,7 @@
 
   window.addEventListener('click', event => {
     if (reader || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (articleMode()) return; // Let arca.live open the post normally.
     const thumb = event.target.closest?.('.arca-strip [data-arca-page]');
     const link = event.target.closest?.('a[href]');
     if (!thumb && (!link || link.hasAttribute('download'))) return;
@@ -1154,10 +1198,61 @@
     else { applyStripSetting(); applySeen(); schedule(); }
   });
 
+  function openGalleryHere(article) {
+    article.querySelectorAll('video').forEach(video => video.pause());
+    markSeen(location.href);
+    reader = openReader(new URL(location.href), false);
+    const items = collect(article, location.href);
+    items.title = titleOf(document);
+    reader.show(items);
+  }
+  // Floating button on the regular article view that switches back to gallery mode.
+  function showGalleryButton(article) {
+    if (document.querySelector('[data-arca-gallery-switch]')) return;
+    const host = document.createElement('div');
+    host.dataset.arcaGallerySwitch = '';
+    const root = host.attachShadow({mode:'open'});
+    root.innerHTML = `<style>
+      button { position:fixed; z-index:2147483000; left:max(14px,env(safe-area-inset-left)); bottom:max(16px,env(safe-area-inset-bottom));
+        display:flex; align-items:center; gap:6px; min-height:44px; padding:0 16px 0 12px; border:0; border-radius:22px;
+        background:#1d1f24; color:#fff; font:600 14px/1 system-ui,sans-serif; box-shadow:0 4px 14px #0006; cursor:pointer;
+        -webkit-tap-highlight-color:transparent }
+      button:active { transform:scale(.96) } button:focus-visible { outline:2px solid #a6b5ff; outline-offset:2px }
+      svg { width:20px; height:20px; fill:none; stroke:#a6b5ff; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+    </style><button type="button" aria-label="갤러리 뷰어로 전환"><svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5M15 9h.01"/></svg>갤러리로 보기</button>`;
+    const button = root.querySelector('button');
+    // Sit above arca.live's own floating buttons when they would overlap at the bottom.
+    function place() {
+      if (!host.isConnected) { removeEventListener('resize', place); return; }
+      button.style.bottom = '';
+      const mine = button.getBoundingClientRect();
+      const theirs = [...document.querySelectorAll('.nav-control')].map(el => el.getBoundingClientRect())
+        .filter(r => r.width && r.left < mine.right && r.right > mine.left && r.bottom > mine.top && r.top < mine.bottom);
+      if (theirs.length) button.style.bottom = (innerHeight - Math.min(...theirs.map(r => r.top)) + 10) + 'px';
+    }
+    addEventListener('resize', place);
+    button.onclick = () => {
+      setArticleMode(false);
+      removeEventListener('resize', place);
+      host.remove();
+      const clean = new URL(location.href);
+      clean.searchParams.delete('arca_view');
+      clean.hash = '';
+      history.replaceState(history.state, '', clean.href);
+      openGalleryHere(article);
+    };
+    document.body.append(host);
+    place();
+    setTimeout(place, 1500); // arca.live may add its buttons after load.
+  }
+
   function start() {
     if (!postPath.test(location.pathname)) { watchList(); return; }
     if (reader) return;
-    if (new URL(location.href).searchParams.get('arca_view') === 'article') {
+    if (new URL(location.href).searchParams.get('arca_view') === 'article' || articleMode()) {
+      const article = bodyOf(document);
+      if (article) showGalleryButton(article);
       if (location.hash === '#comment') {
         const jump = () => {
           const target = document.querySelector('#comment, #comments, .comment-list, .comment-wrapper');
@@ -1174,12 +1269,7 @@
     }
     const article = bodyOf(document);
     if (!article) return; // Keep login, permission and error pages usable.
-    article.querySelectorAll('video').forEach(video => video.pause());
-    markSeen(location.href);
-    reader = openReader(new URL(location.href), false);
-    const items = collect(article, location.href);
-    items.title = titleOf(document);
-    reader.show(items);
+    openGalleryHere(article);
   }
   window.addEventListener('pageshow', () => console.info('arca-gallery:visibility'));
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
