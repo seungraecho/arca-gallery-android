@@ -31,6 +31,9 @@ import java.nio.charset.StandardCharsets;
 
 public final class GalleryActivity extends Activity {
     private WebView browser;
+    private FrameLayout screen;
+    private String lastUrl = "https://arca.live/";
+    private long lastLoss = -30000L;
     private Button retry;
     private String script;
     private String failedUrl;
@@ -39,10 +42,9 @@ public final class GalleryActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        FrameLayout screen = new FrameLayout(this);
+        screen = new FrameLayout(this);
         screen.setBackgroundColor(Color.rgb(9, 10, 11));
-        browser = new WebView(this);
-        screen.addView(browser);
+
         retry = new Button(this);
         retry.setText("페이지를 열 수 없어요. 다시 시도");
         retry.setVisibility(View.GONE);
@@ -60,6 +62,17 @@ public final class GalleryActivity extends Activity {
         } catch (IOException e) {
             throw new IllegalStateException("Missing packaged reader", e);
         }
+        createBrowser();
+        if (state == null || browser.restoreState(state) == null) browser.loadUrl("https://arca.live/");
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::navigateBack);
+        }
+    }
+
+    private void createBrowser() {
+        browser = new WebView(this);
+        screen.addView(browser, 0);
         WebSettings settings = browser.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -93,6 +106,34 @@ public final class GalleryActivity extends Activity {
                 view.setVisibility(View.VISIBLE);
             }
 
+            @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                if (view == browser && url != null && isArca(Uri.parse(url))) lastUrl = url;
+            }
+
+            @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                screen.removeView(view);
+                view.destroy();
+                if (view != browser) return true;
+                long now = android.os.SystemClock.elapsedRealtime();
+                Uri dest = Uri.parse(lastUrl);
+                if (now - lastLoss < 30000) {
+                    java.util.List<String> parts = dest.getPathSegments();
+                    lastUrl = parts.size() >= 2 && "b".equals(parts.get(0))
+                        ? new Uri.Builder().scheme("https").authority("arca.live").appendPath("b").appendPath(parts.get(1)).build().toString()
+                        : "https://arca.live/";
+                }
+                lastLoss = now;
+                failedUrl = null;
+                createBrowser();
+                browser.loadUrl(lastUrl);
+                toast("메모리가 부족해 화면을 다시 열었어요.");
+                return true;
+            }
+
+            @Override public void onPageCommitVisible(WebView view, String url) {
+                if (isArca(Uri.parse(url)) && failedUrl == null) view.evaluateJavascript(script, null);
+            }
+
             @Override public void onPageFinished(WebView view, String url) {
                 if (isArca(Uri.parse(url)) && failedUrl == null) view.evaluateJavascript(script, null);
             }
@@ -104,11 +145,6 @@ public final class GalleryActivity extends Activity {
                 retry.setVisibility(View.VISIBLE);
             }
         });
-        if (state == null || browser.restoreState(state) == null) browser.loadUrl("https://arca.live/");
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::navigateBack);
-        }
     }
 
     private static boolean isArca(Uri uri) {
