@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         아카라이브 만화 뷰어
 // @namespace    arca-gallery.local
-// @version      1.5.0
+// @version      1.6.0
 // @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
 // @match        https://arca.live/*
 // @match        https://www.arca.live/*
@@ -112,7 +112,9 @@
         const vimeo = url.hostname === 'player.vimeo.com' && url.pathname.startsWith('/video/');
         if (!youtube && !vimeo) continue;
       }
-      items.push({kind, urls, proxyEligible: publicPost && kind === 'img' && originalOnly(urls, el),
+      const original = el.getAttribute('data-originalurl') || el.getAttribute('data-original');
+      const download = kind === 'iframe' ? null : (kind === 'img' && urlOf(original, base)?.href) || urls[0];
+      items.push({kind, urls, download, proxyEligible: publicPost && kind === 'img' && originalOnly(urls, el),
         alt: el.getAttribute('alt') || '', loop: el.hasAttribute('loop') || el.dataset.orig === 'gif',
         muted: el.hasAttribute('muted') || el.dataset.orig === 'gif', poster: urlOf(el.getAttribute('poster'), base)?.href});
     }
@@ -143,7 +145,17 @@
       min-width:44px; min-height:44px; cursor:pointer; border-radius:8px }
     button:disabled { opacity:.25; cursor:default }
     button:focus-visible { outline:2px solid #ddd; outline-offset:-3px }
-    .back { justify-self:start; font-size:14px } nav button { font-size:24px }
+    .back { justify-self:end } .menu { justify-self:start } nav button { font-size:24px }
+    .jump { font-size:14px; padding:0 4px }
+    .panel { position:absolute; bottom:calc(54px + env(safe-area-inset-bottom)); left:10px;
+      z-index:3; padding:8px; background:#24262b; border-radius:10px; box-shadow:0 4px 18px #0008 }
+    .panel button,.panel label {display:block;text-align:left;width:100%;box-sizing:border-box}
+    .panel label {padding:12px 8px}
+    form.panel {left:50%;top:18%;bottom:auto;transform:translateX(-50%);white-space:nowrap}
+    form input {font:inherit;width:5em;padding:8px} form.panel button {display:inline;width:auto}
+    section {overflow:hidden; touch-action:pan-x}
+    section.zoomed {touch-action:none}
+    footer {z-index:2} .panel input {font-size:16px}
     .status { z-index:1; margin:16px; text-align:center; color:#d7d9dc }
     .status a { display:block; margin:12px; color:#fff }
     [hidden] { display:none!important }
@@ -154,9 +166,15 @@
     const root = host.attachShadow({mode:'open'});
     root.innerHTML = `<style>${css}</style><dialog aria-label="게시글 갤러리">
       <main><div class="pages"></div><div class="status" role="status"></div></main>
-      <footer><button class="back" aria-label="목록으로 돌아가기">‹ 목록</button>
+      <div class="panel options" hidden><button class="save">현재 미디어 저장</button><button class="save-all">전체 미디어 저장</button>
+      <button class="article">게시글 보기</button><button class="comments">댓글 보기</button>
+      <label><input type="checkbox" class="keep"> 확대 화면 유지</label></div>
+      <form class="panel picker" hidden><label>페이지 <input type="number" inputmode="numeric" min="1" required></label>
+      <button type="submit">이동</button><button type="button" class="cancel">취소</button></form>
+      <footer><button class="menu" aria-expanded="false">☰ 메뉴</button>
       <nav aria-label="미디어 이동"><button class="prev" aria-label="이전 항목">‹</button>
-      <output aria-live="polite"></output><button class="next" aria-label="다음 항목">›</button></nav></footer></dialog>`;
+      <button class="jump" aria-label="페이지 지정"><output aria-live="polite"></output></button><button class="next" aria-label="다음 항목">›</button></nav>
+      <button class="back" aria-label="목록으로 돌아가기">‹ 목록</button></footer></dialog>`;
     document.body.append(host);
     const get = selector => root.querySelector(selector);
     const dialog = get('dialog'), pages = get('.pages'), status = get('.status');
@@ -165,6 +183,60 @@
     let items = [], current = 0;
     const mounted = new Map();
     let nextPhoto = 0;
+    let zoom = 1, panX = 0, panY = 0, gesture, suppressTap = 0;
+    const keep = get('.keep');
+    try { keep.checked = localStorage.getItem('arcaGalleryKeepZoom') === '1'; } catch {}
+    keep.onchange = () => { try { localStorage.setItem('arcaGalleryKeepZoom', keep.checked ? '1' : '0'); } catch {} };
+    function drawZoom() {
+      const media = mounted.get(current);
+      if (!media || media.localName === 'iframe') return;
+      const clamp = (v, extent) => Math.max(-extent, Math.min(extent, v));
+      panX = clamp(panX, pages.clientWidth * (zoom - 1) / 2);
+      panY = clamp(panY, pages.clientHeight * (zoom - 1) / 2);
+      media.style.transform = zoom === 1 ? '' : `translate(${panX}px,${panY}px) scale(${zoom})`;
+      pages.children[current].classList.toggle('zoomed',zoom > 1);
+    }
+    function closePanels() {
+      get('.options').hidden = get('.picker').hidden = true;
+      get('.menu').setAttribute('aria-expanded','false');
+    }
+    get('.menu').onclick = () => {
+      const open = get('.options').hidden;
+      closePanels();
+      get('.options').hidden = !open;
+      get('.menu').setAttribute('aria-expanded', String(open));
+    };
+    get('.jump').onclick = () => {
+      closePanels();
+      const input = get('.picker input');
+      input.max = items.length;
+      input.value = current + 1;
+      get('.picker').hidden = false;
+      input.focus(); input.select();
+    };
+    get('.cancel').onclick = closePanels;
+    get('.picker').onsubmit = e => {
+      e.preventDefault();
+      const n = get('.picker input').valueAsNumber;
+      if (Number.isInteger(n) && n >= 1 && n <= items.length) { closePanels(); step(n - 1 - current); }
+    };
+    function openArticle(comments) {
+      const dest = new URL(url);
+      dest.searchParams.set('arca_view', 'article');
+      dest.hash = comments ? 'comment' : '';
+      location.replace(dest.href);
+    }
+    get('.article').onclick = () => openArticle(false);
+    get('.comments').onclick = () => openArticle(true);
+    function save(all) {
+      const files = items.map((item,i) => ({url:item.download, page:i+1})).filter(f => f.url && (all || f.page === current+1));
+      closePanels();
+      if (!files.length) return;
+      window.__arcaGalleryDownloads = {files, skipped:all ? items.length-files.length : 0};
+      location.href = 'arcagallery://save';
+    }
+    get('.save').onclick = () => save(false);
+    get('.save-all').onclick = () => save(true);
 
     async function preloadPhotos() {
       while (!controller.signal.aborted && nextPhoto < items.length) {
@@ -256,6 +328,8 @@
     }
 
     function update() {
+      get('.save').disabled = !items[current]?.download;
+      get('.save-all').disabled = !items.some(item => item.download);
       prev.disabled = current === 0;
       next.disabled = current >= items.length - 1;
       count.textContent = items.length ? `${current + 1} / ${items.length}` : '';
@@ -275,6 +349,7 @@
       for (let i = Math.max(0, current - 1); i <= Math.min(items.length - 1, current + 1); i++) {
         if (wanted(i) && !mounted.has(i)) mount(i);
       }
+      drawZoom();
       if (navigator.connection?.saveData) return;
       prepareVideo(items.slice(current + 1, current + 7).find(item => item.kind === 'video'));
     }
@@ -284,6 +359,8 @@
       pages.scrollTo({left:target * pages.clientWidth, behavior:'auto'});
     }
     pages.addEventListener('click', event => {
+      if (!get('.options').hidden || !get('.picker').hidden) { closePanels(); return; }
+      if (performance.now() < suppressTap) return;
       const slot = event.target.closest('section');
       if (items[current]?.kind !== 'img' || slot !== pages.children[current] || event.button !== 0) return;
       const bounds = pages.getBoundingClientRect();
@@ -292,8 +369,47 @@
     pages.addEventListener('scroll', () => {
       if (!pages.clientWidth || !items.length) return;
       const i = Math.max(0, Math.min(items.length - 1, Math.round(pages.scrollLeft / pages.clientWidth)));
-      if (i !== current) { current = i; update(); }
+      if (i !== current) {
+        const old = mounted.get(current);
+        if (old) old.style.transform = '';
+        pages.children[current].classList.remove('zoomed');
+        if (!keep.checked) zoom = 1;
+        panX = panY = 0; current = i; update();
+      }
     }, {passive:true});
+    const distance = t => Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+    pages.addEventListener('touchstart', e => {
+      if (!items[current] || items[current].kind === 'iframe') return;
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        gesture = {distance:Math.max(1,distance(e.touches)), zoom};
+      } else if (e.touches.length === 1 && zoom > 1) {
+        gesture = {x:e.touches[0].clientX,y:e.touches[0].clientY,panX,panY};
+      }
+    }, {passive:false});
+    pages.addEventListener('touchmove', e => {
+      if (!gesture) return;
+      if (gesture.distance && e.touches.length === 2) {
+        zoom = Math.max(1,Math.min(6,gesture.zoom * distance(e.touches)/gesture.distance));
+      } else if (!gesture.distance && e.touches.length === 1) {
+        panX = gesture.panX + e.touches[0].clientX - gesture.x;
+        panY = gesture.panY + e.touches[0].clientY - gesture.y;
+      } else return;
+      if (e.cancelable) e.preventDefault();
+      drawZoom();
+      suppressTap = performance.now()+450;
+    }, {passive:false});
+    pages.addEventListener('touchend', e => {
+      if (!gesture) return;
+      if (!gesture.distance && e.changedTouches.length) {
+        const dx=e.changedTouches[0].clientX-gesture.x, dy=e.changedTouches[0].clientY-gesture.y;
+        const edge=pages.clientWidth*(zoom-1)/2;
+        if (Math.abs(dx)>60 && Math.abs(dx)>Math.abs(dy) &&
+            ((dx<0 && gesture.panX<=-edge+2) || (dx>0 && gesture.panX>=edge-2))) step(dx<0?1:-1);
+      }
+      if (!e.touches.length) gesture = null;
+    });
+    pages.addEventListener('touchcancel', () => { gesture = null; });
     prev.onclick = () => step(-1);
     next.onclick = () => step(1);
     // Embedded players own touches inside their frames; the bottom bar is also swipeable.
@@ -314,9 +430,9 @@
       }
     }, {passive:false});
     get('.back').onclick = leave;
-    dialog.addEventListener('cancel', e => { e.preventDefault(); leave(); });
+    dialog.addEventListener('cancel', e => { e.preventDefault(); if (!get('.options').hidden || !get('.picker').hidden) closePanels(); else leave(); });
     dialog.addEventListener('keydown', e => {
-      if (e.composedPath()[0]?.localName === 'video') return;
+      if (['video','input'].includes(e.composedPath()[0]?.localName)) return;
       if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
         e.preventDefault();
         step(e.key === 'ArrowLeft' ? -1 : 1);
@@ -493,6 +609,21 @@
   function start() {
     if (!postPath.test(location.pathname)) { watchList(); return; }
     if (reader) return;
+    if (new URL(location.href).searchParams.get('arca_view') === 'article') {
+      if (location.hash === '#comment') {
+        const jump = () => {
+          const target = document.querySelector('#comment, #comments, .comment-list, .comment-wrapper');
+          if (target) target.scrollIntoView();
+          return !!target;
+        };
+        if (!jump()) {
+          const observer = new MutationObserver(() => { if (jump()) observer.disconnect(); });
+          observer.observe(document.body,{subtree:true,childList:true});
+          setTimeout(() => observer.disconnect(),15000);
+        }
+      }
+      return;
+    }
     const article = bodyOf(document);
     if (!article) return; // Keep login, permission and error pages usable.
     article.querySelectorAll('video').forEach(video => video.pause());

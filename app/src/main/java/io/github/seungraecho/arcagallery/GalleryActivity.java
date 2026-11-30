@@ -1,6 +1,14 @@
 package io.github.seungraecho.arcagallery;
 
 import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.pm.PackageManager;
+import android.os.Environment;
+import android.webkit.CookieManager;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.json.JSONException;
+import java.util.Locale;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
@@ -26,6 +34,8 @@ public final class GalleryActivity extends Activity {
     private Button retry;
     private String script;
     private String failedUrl;
+    private JSONObject pendingSave;
+    private String saveReferrer;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -62,6 +72,11 @@ public final class GalleryActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 if (!req.isForMainFrame()) return false;
                 Uri uri = req.getUrl();
+                if ("arcagallery://save".equals(uri.toString())) {
+                    String page = view.getUrl();
+                    if (req.hasGesture() && page != null && isArca(Uri.parse(page))) readDownloads(page);
+                    return true;
+                }
                 if (isArca(uri)) return false;
                 if ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme())) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
@@ -100,6 +115,64 @@ public final class GalleryActivity extends Activity {
         return "https".equals(uri.getScheme()) &&
             ("arca.live".equals(uri.getHost()) || "www.arca.live".equals(uri.getHost()));
     }
+
+    private void readDownloads(String page) {
+        browser.evaluateJavascript("(()=>{const d=window.__arcaGalleryDownloads;delete window.__arcaGalleryDownloads;return d})()", json -> {
+            try {
+                pendingSave = new JSONObject(json);
+                saveReferrer = page;
+                if (android.os.Build.VERSION.SDK_INT < 29 &&
+                        checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 41);
+                } else enqueueDownloads();
+            } catch (JSONException e) { toast("저장할 미디어를 찾지 못했어요."); }
+        });
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != 41) return;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) enqueueDownloads();
+        else { pendingSave = null; toast("다운로드 폴더에 저장하려면 저장 권한이 필요해요."); }
+    }
+
+    private void enqueueDownloads() {
+        if (pendingSave == null) return;
+        JSONArray files = pendingSave.optJSONArray("files");
+        int skipped = pendingSave.optInt("skipped");
+        pendingSave = null;
+        if (files == null) return;
+        String post = Uri.parse(saveReferrer).getLastPathSegment();
+        String batch = "arca-" + (post != null && post.matches("[0-9]+") ? post : "media") + "-" + System.currentTimeMillis();
+        int saved = 0;
+        DownloadManager manager = (DownloadManager)getSystemService(DOWNLOAD_SERVICE);
+        for (int i = 0; i < files.length(); i++) {
+            JSONObject entry = files.optJSONObject(i);
+            if (entry == null) continue;
+            Uri uri = Uri.parse(entry.optString("url"));
+            if (!"https".equals(uri.getScheme()) || uri.getHost() == null) continue;
+            String path = uri.getLastPathSegment();
+            String ext = path == null ? "" : path.substring(path.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
+            String name = String.format(Locale.ROOT,"%s-%03d%s", batch, entry.optInt("page"),
+                ext.matches("jpg|jpeg|png|gif|webp|avif|bmp|svg|mp4|webm|mov|m4v|ogv") ? "."+ext : "");
+            try {
+                DownloadManager.Request request = new DownloadManager.Request(uri);
+                request.setTitle(name);
+                request.addRequestHeader("User-Agent", browser.getSettings().getUserAgentString());
+                request.addRequestHeader("Referer", "https://arca.live/");
+                String cookie = CookieManager.getInstance().getCookie(uri.toString());
+                if (cookie != null && !cookie.isEmpty()) request.addRequestHeader("Cookie", cookie);
+                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "ArcaGallery/"+name);
+                manager.enqueue(request);
+                saved++;
+            } catch (RuntimeException e) { /* Continue saving the remaining pages. */ }
+        }
+        int excluded = skipped + files.length() - saved;
+        toast("다운로드 " + saved + "개 요청" + (excluded > 0 ? " · 제외 " + excluded + "개" : ""));
+    }
+
+    private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
 
     private void immersive() {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN |
