@@ -1,0 +1,277 @@
+// ==UserScript==
+// @name         아카라이브 만화 뷰어
+// @namespace    arca-gallery.local
+// @version      1.0.0
+// @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
+// @match        https://arca.live/*
+// @match        https://www.arca.live/*
+// @run-at       document-start
+// @grant        none
+// @noframes
+// ==/UserScript==
+
+(() => {
+  'use strict';
+  if (window.top !== window.self || !['https://arca.live', 'https://www.arca.live'].includes(location.origin)) return;
+  if (window.__arcaGalleryAndroidLoaded) return;
+  window.__arcaGalleryAndroidLoaded = true;
+
+  const postPath = /^\/b\/[^/]+\/\d+\/?$/;
+  const stateKey = '__arcaMediaReader';
+  const bodyOf = doc => doc.querySelector('.article-content') ||
+    doc.querySelector('.article-body .fr-view, .article-body');
+  let reader;
+
+  function urlOf(value, base) {
+    if (!value?.trim()) return null;
+    try {
+      const url = new URL(value, base);
+      return /^https?:$/.test(url.protocol) ? url : null;
+    } catch { return null; }
+  }
+
+  function collect(article, base) {
+    const items = [];
+    for (const el of article.querySelectorAll('img, video, iframe')) {
+      if (el.closest('.arca-emoticon, .emoticon, .comment-list, .article-footer, [hidden]')) continue;
+      const kind = el.localName;
+      const sources = ['data-src', 'data-lazy-src', 'src'].map(key => el.getAttribute(key));
+      if (kind === 'video') {
+        for (const child of el.querySelectorAll('source')) {
+          sources.push(child.getAttribute('data-src'), child.getAttribute('src'));
+        }
+      }
+      if (kind === 'img') {
+        sources.unshift(el.getAttribute('data-originalurl'), el.getAttribute('data-original'));
+        sources.push(el.currentSrc);
+        const srcset = el.getAttribute('data-srcset') || el.getAttribute('srcset') ||
+          el.closest('picture')?.querySelector('source[srcset]')?.getAttribute('srcset');
+        if (srcset) sources.push(...srcset.split(',').reverse().map(s => s.trim().split(/\s+/)[0]));
+      }
+      const urls = [...new Set(sources.map(s => urlOf(s, base)?.href).filter(Boolean))];
+      if (!urls.length) continue;
+      if (kind === 'iframe') {
+        const url = new URL(urls[0]);
+        const youtube = /^(?:www\.)?youtube(?:-nocookie)?\.com$/.test(url.hostname) && url.pathname.startsWith('/embed/');
+        const vimeo = url.hostname === 'player.vimeo.com' && url.pathname.startsWith('/video/');
+        if (!youtube && !vimeo) continue;
+      }
+      items.push({kind, urls, alt: el.getAttribute('alt') || '', loop: el.hasAttribute('loop') || el.dataset.orig === 'gif',
+        muted: el.hasAttribute('muted') || el.dataset.orig === 'gif', poster: urlOf(el.getAttribute('poster'), base)?.href});
+    }
+    return items;
+  }
+
+  const css = `
+    :host { all:initial; color-scheme:dark }
+    dialog { position:fixed; inset:0; width:100%; height:100%; max-width:none; max-height:none;
+      box-sizing:border-box; margin:0; padding:0; border:0; background:#090a0b; color:#fafafa;
+      font:15px/1.4 system-ui,sans-serif; overscroll-behavior:contain }
+    dialog[open] { display:flex; flex-direction:column }
+    dialog::backdrop { background:#090a0b }
+    main { flex:1; min-height:0; position:relative; display:grid; place-items:center }
+    .pages { position:absolute; inset:0; display:flex; overflow-x:auto; overflow-y:hidden;
+      scroll-snap-type:x mandatory; overscroll-behavior:contain; scrollbar-width:none; direction:ltr }
+    .pages::-webkit-scrollbar { display:none }
+    section { flex:0 0 100%; min-width:0; height:100%; display:grid; place-items:center;
+      scroll-snap-align:center; scroll-snap-stop:always }
+    img,video { display:block; width:100%; height:100%; min-height:0; min-width:0; object-fit:contain }
+    iframe { border:0; width:100%; height:100%; max-height:56.25vw }
+    footer { display:grid; grid-template-columns:1fr auto 1fr; align-items:center;
+      padding:4px max(12px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+      background:#101113; color:#d7d9dc }
+    nav { display:flex; align-items:center; gap:6px }
+    output { min-width:54px; text-align:center; font-size:13px; font-variant-numeric:tabular-nums }
+    button { font:inherit; color:inherit; background:transparent; border:0; padding:0 12px;
+      min-width:44px; min-height:44px; cursor:pointer; border-radius:8px }
+    button:disabled { opacity:.25; cursor:default }
+    button:focus-visible { outline:2px solid #ddd; outline-offset:-3px }
+    .back { justify-self:start; font-size:14px } nav button { font-size:24px }
+    .status { z-index:1; margin:16px; text-align:center; color:#d7d9dc }
+    .status a { display:block; margin:12px; color:#fff }
+    [hidden] { display:none!important }
+  `;
+
+  function openReader(url, pushed) {
+    const host = document.createElement('div');
+    const root = host.attachShadow({mode:'open'});
+    root.innerHTML = `<style>${css}</style><dialog aria-label="게시글 갤러리">
+      <main><div class="pages"></div><div class="status" role="status"></div></main>
+      <footer><button class="back" aria-label="목록으로 돌아가기">‹ 목록</button>
+      <nav aria-label="미디어 이동"><button class="prev" aria-label="이전 항목">‹</button>
+      <output aria-live="polite"></output><button class="next" aria-label="다음 항목">›</button></nav></footer></dialog>`;
+    document.body.append(host);
+    const get = selector => root.querySelector(selector);
+    const dialog = get('dialog'), pages = get('.pages'), status = get('.status');
+    const prev = get('.prev'), next = get('.next'), count = get('output');
+    const controller = new AbortController();
+    let items = [], current = 0;
+    const mounted = new Map();
+
+    function message(text, original = false) {
+      status.textContent = text;
+      status.hidden = !text;
+      if (original) {
+        const link = document.createElement('a');
+        link.href = url.href;
+        link.textContent = '원문 열기';
+        link.addEventListener('click', e => { e.preventDefault(); location.reload(); });
+        status.append(link);
+      }
+    }
+
+    function leave() {
+      if (pushed || (history.length > 1 && urlOf(document.referrer, url)?.origin === location.origin)) history.back();
+      else location.assign(url.pathname.split('/').slice(0, 3).join('/'));
+    }
+
+    function mount(index) {
+      const item = items[index], slot = pages.children[index];
+      const media = document.createElement(item.kind);
+      if (item.kind === 'img') {
+        media.alt = item.alt;
+        media.draggable = false;
+      } else if (item.kind === 'video') {
+        media.controls = true;
+        media.playsInline = true;
+        media.muted = item.muted;
+        media.loop = item.loop;
+        media.autoplay = item.muted && item.loop;
+        media.preload = 'metadata';
+        if (item.poster) media.poster = item.poster;
+      } else {
+        media.title = '삽입 영상';
+        media.allowFullscreen = true;
+      }
+      let source = 0;
+      media.onerror = () => {
+        if (!slot.contains(media)) return;
+        if (++source < item.urls.length) media.src = item.urls[source];
+        else slot.textContent = '이 항목을 불러오지 못했어요.';
+      };
+      slot.replaceChildren(media);
+      mounted.set(index, media);
+      media.src = item.urls[0];
+    }
+
+    function update() {
+      prev.disabled = current === 0;
+      next.disabled = current >= items.length - 1;
+      count.textContent = items.length ? `${current + 1} / ${items.length}` : '';
+      get('nav').hidden = !items.length;
+      // Keep neighbors ready without starting other video players.
+      const wanted = i => i === current || (Math.abs(i - current) === 1 && items[i].kind === 'img');
+      for (const [i, media] of mounted) {
+        if (wanted(i)) continue;
+        if (media.localName === 'video') {
+          media.pause();
+          media.removeAttribute('src');
+          media.load();
+        }
+        pages.children[i].replaceChildren();
+        mounted.delete(i);
+      }
+      for (let i = Math.max(0, current - 1); i <= Math.min(items.length - 1, current + 1); i++) {
+        if (wanted(i) && !mounted.has(i)) mount(i);
+      }
+    }
+
+    function step(delta) {
+      const target = Math.max(0, Math.min(items.length - 1, current + delta));
+      pages.scrollTo({left:target * pages.clientWidth, behavior:'auto'});
+    }
+    pages.addEventListener('scroll', () => {
+      if (!pages.clientWidth || !items.length) return;
+      const i = Math.max(0, Math.min(items.length - 1, Math.round(pages.scrollLeft / pages.clientWidth)));
+      if (i !== current) { current = i; update(); }
+    }, {passive:true});
+    prev.onclick = () => step(-1);
+    next.onclick = () => step(1);
+    // Embedded players own touches inside their frames; the bottom bar is also swipeable.
+    const bar = get('footer');
+    let touchStart;
+    bar.addEventListener('touchstart', e => {
+      touchStart = e.touches.length === 1 ? e.touches[0] : null;
+    }, {passive:true});
+    bar.addEventListener('touchcancel', () => { touchStart = null; });
+    bar.addEventListener('touchend', e => {
+      if (!touchStart) return;
+      const dx = e.changedTouches[0].clientX - touchStart.clientX;
+      const dy = e.changedTouches[0].clientY - touchStart.clientY;
+      touchStart = null;
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+        e.preventDefault();
+        step(dx < 0 ? 1 : -1);
+      }
+    }, {passive:false});
+    get('.back').onclick = leave;
+    dialog.addEventListener('cancel', e => { e.preventDefault(); leave(); });
+    dialog.addEventListener('keydown', e => {
+      if (e.composedPath()[0]?.localName === 'video') return;
+      if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        e.preventDefault();
+        step(e.key === 'ArrowLeft' ? -1 : 1);
+      }
+    });
+    message('불러오는 중…');
+    update();
+    dialog.showModal();
+    return {
+      signal:controller.signal,
+      show(article) {
+        items = collect(article, url.href);
+        const fragment = document.createDocumentFragment();
+        for (const _ of items) fragment.append(document.createElement('section'));
+        pages.replaceChildren(fragment);
+        message(items.length ? '' : '이 글에는 이미지나 영상이 없어요.');
+        update();
+      },
+      fail() { message('게시글을 불러오지 못했어요.', true); },
+      close() { controller.abort(); dialog.close(); host.remove(); }
+    };
+  }
+
+  async function fromList(url) {
+    reader?.close();
+    const view = reader = openReader(url, true);
+    try {
+      const response = await fetch(url, {credentials:'same-origin', signal:view.signal});
+      if (!response.ok || new URL(response.url).origin !== location.origin) throw Error();
+      const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const article = bodyOf(doc);
+      if (!article) throw Error();
+      if (!view.signal.aborted) view.show(article);
+    } catch {
+      if (!view.signal.aborted) view.fail();
+    }
+  }
+
+  window.addEventListener('click', event => {
+    if (reader || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const link = event.target.closest?.('a[href]');
+    if (!link || link.hasAttribute('download')) return;
+    const url = urlOf(link.href, location.href);
+    if (!url || url.origin !== location.origin || !postPath.test(url.pathname) || url.hash) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    history.pushState({[stateKey]:true}, '', url.href);
+    fromList(url);
+  }, true);
+
+  window.addEventListener('popstate', () => {
+    reader?.close();
+    reader = null;
+    if (history.state?.[stateKey]) fromList(new URL(location.href));
+  });
+
+  function start() {
+    if (!postPath.test(location.pathname) || reader) return;
+    const article = bodyOf(document);
+    if (!article) return; // Keep login, permission and error pages usable.
+    article.querySelectorAll('video').forEach(video => video.pause());
+    reader = openReader(new URL(location.href), false);
+    reader.show(article);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
+  else start();
+})();
