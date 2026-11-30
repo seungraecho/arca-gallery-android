@@ -45,6 +45,7 @@ public final class GalleryActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        downloadWorkers.execute(() -> SaveQueue.resume(this));
         screen = new FrameLayout(this);
         screen.setBackgroundColor(Color.rgb(9, 10, 11));
 
@@ -200,33 +201,14 @@ public final class GalleryActivity extends Activity {
     }
 
     private void enqueueDownloads(JSONArray files, int skipped, String batch, String agent) {
-        int saved = 0;
-        DownloadManager manager = (DownloadManager)getSystemService(DOWNLOAD_SERVICE);
-        for (int i = 0; i < files.length(); i++) {
-            JSONObject entry = files.optJSONObject(i);
-            if (entry == null) continue;
-            Uri uri = Uri.parse(entry.optString("url"));
-            if (!"https".equals(uri.getScheme()) || uri.getHost() == null) continue;
-            String path = uri.getLastPathSegment();
-            String ext = path == null ? "" : path.substring(path.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
-            String name = String.format(Locale.ROOT,"%s-%03d%s", batch, entry.optInt("page"),
-                ext.matches("jpg|jpeg|png|gif|webp|avif|bmp|svg|mp4|webm|mov|m4v|ogv") ? "."+ext : "");
-            try {
-                DownloadManager.Request request = new DownloadManager.Request(uri);
-                request.setTitle(name);
-                request.addRequestHeader("User-Agent", agent);
-                request.addRequestHeader("Referer", "https://arca.live/");
-                String cookie = CookieManager.getInstance().getCookie(uri.toString());
-                if (cookie != null && !cookie.isEmpty()) request.addRequestHeader("Cookie", cookie);
-                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "ArcaGallery/"+name);
-                manager.enqueue(request);
-                saved++;
-            } catch (RuntimeException e) { /* Continue saving the remaining pages. */ }
+        try {
+            int count = SaveQueue.add(this, files, batch, agent);
+            int excluded = skipped + files.length() - count;
+            String message = "저장 대기열에 " + count + "개 추가" + (excluded > 0 ? " · 제외 " + excluded + "개" : "");
+            runOnUiThread(() -> toast(message));
+        } catch (RuntimeException e) {
+            runOnUiThread(() -> toast("저장 대기열을 열 수 없어요."));
         }
-        int excluded = skipped + files.length() - saved;
-        String summary = "다운로드 " + saved + "개 요청" + (excluded > 0 ? " · 제외 " + excluded + "개" : "");
-        runOnUiThread(() -> toast(summary));
     }
 
     private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }

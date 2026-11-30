@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         아카라이브 만화 뷰어
 // @namespace    arca-gallery.local
-// @version      2.1.2
+// @version      2.1.4
 // @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
 // @match        https://arca.live/*
 // @match        https://www.arca.live/*
@@ -530,7 +530,7 @@
     };
     get('.comments').onclick = () => openArticle(true);
     function save(all) {
-      const files = items.map((item,i) => ({url:item.download, page:i+1})).filter(f => f.url && (all || f.page === current+1));
+      const files = items.map((item,i) => ({url:item.download, alternatives:item.urls.filter(src => src !== item.download), page:i+1})).filter(f => f.url && (all || f.page === current+1));
       closePanels();
       if (!files.length) return;
       const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
@@ -906,7 +906,8 @@
   }
 
   async function readPost(url, signal, publicPost = false) {
-    const response = await fetch(url, {credentials:publicPost ? 'omit' : 'same-origin', signal});
+    // An anonymous probe must not reuse a signed-in response from the HTTP cache.
+    const response = await fetch(url, {credentials:publicPost ? 'omit' : 'same-origin', cache:'no-store', signal});
     if (!response.ok || new URL(response.url).origin !== location.origin) throw Error();
     const template = document.createElement('template');
     template.innerHTML = await response.text();
@@ -915,6 +916,17 @@
     const items = collect(article, url.href, publicPost);
     items.title = titleOf(template.content);
     return items;
+  }
+  async function readPreviewPost(url, signal) {
+    try {
+      const items = await readPost(url, signal, true);
+      if (items.length) return items;
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
+    // Access gates may return an empty article with HTTP 200.
+    // Media discovered with credentials stays on its original host.
+    return readPost(url, signal, false);
   }
   function titleOf(doc) {
     const heading = doc.querySelector('.article-head .title')?.cloneNode(true);
@@ -1081,7 +1093,8 @@
     }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
-    const promise = readPost(new URL(key), controller.signal, true);
+    const postUrl = new URL(key);
+    const promise = readPreviewPost(postUrl, controller.signal);
     busy++;
     cache.set(key, {time:now, promise});
     const ordered = stripOrder = Promise.all([stripOrder,promise.catch(() => [])]).then(([,items]) => {
@@ -1112,7 +1125,7 @@
   }
   async function prepareListMedia(items,link) {
       const firstImages = items.filter(i => i.kind === 'img').slice(0, 4);
-      for (const item of firstImages.filter(i => i.proxyEligible)) transforms.push({item, link, entry:cache.get(key)});
+      for (const item of firstImages.filter(i => i.proxyEligible)) transforms.push({item, link, entry:cache.get(link.href)});
       runTransforms();
       if (!reader && visible.has(link) && videoPreviews.size < 2) {
         prepareVideo(items.slice(0, 4).find(item => item.kind === 'video'));

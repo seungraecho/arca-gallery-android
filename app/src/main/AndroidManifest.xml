@@ -1,11 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.seungraecho.arcagallery" android:versionName="2.1.2" android:versionCode="12">
+    package="io.github.seungraecho.arcagallery" android:versionName="2.1.4" android:versionCode="14">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application android:label="아카라이브 갤러리" android:icon="@drawable/gallery"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:allowBackup="false" android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="false">
+        <service android:name=".SaveQueue" android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false"/>
         <activity android:name=".GalleryActivity" android:exported="true"
             android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize">
             <intent-filter>

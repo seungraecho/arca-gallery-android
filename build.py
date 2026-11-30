@@ -12,7 +12,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--sdk", default=os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT"), required=not (os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT")))
 parser.add_argument("--keystore", type=Path, required=True)
 parser.add_argument("--alias", default="gallery")
-parser.add_argument("--output", type=Path, default=root / "build/arca-gallery-2.1.2.apk")
+parser.add_argument("--output", type=Path, default=root / "build/arca-gallery-2.1.4.apk")
 args = parser.parse_args()
 sdk = Path(args.sdk)
 tools = sdk / "build-tools/36.1.0"
