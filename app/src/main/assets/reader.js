@@ -225,6 +225,12 @@
       const target = Math.max(0, Math.min(items.length - 1, current + delta));
       pages.scrollTo({left:target * pages.clientWidth, behavior:'auto'});
     }
+    pages.addEventListener('click', event => {
+      const slot = event.target.closest('section');
+      if (items[current]?.kind !== 'img' || slot !== pages.children[current] || event.button !== 0) return;
+      const bounds = pages.getBoundingClientRect();
+      step(event.clientX < bounds.left + bounds.width / 2 ? -1 : 1);
+    });
     pages.addEventListener('scroll', () => {
       if (!pages.clientWidth || !items.length) return;
       const i = Math.max(0, Math.min(items.length - 1, Math.round(pages.scrollLeft / pages.clientWidth)));
