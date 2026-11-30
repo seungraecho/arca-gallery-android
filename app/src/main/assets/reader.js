@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         아카라이브 만화 뷰어
 // @namespace    arca-gallery.local
-// @version      1.3.0
+// @version      1.4.0
 // @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
 // @match        https://arca.live/*
 // @match        https://www.arca.live/*
@@ -58,7 +58,17 @@
     } catch { return null; }
   }
 
-  function collect(article, base) {
+  function originalOnly(urls, el) {
+    const first = new URL(urls[0]);
+    if (first.protocol !== 'https:' || !/^(?:ac(?:-o)?\.arca\.live|media\.arca\.live|ac(?:-o)?\.namu\.la)$/.test(first.hostname)) return false;
+    if (!/\.(?:jpe?g|png|webp|avif)$/i.test(first.pathname) || el.closest('picture') || el.hasAttribute('srcset') || el.hasAttribute('data-srcset')) return false;
+    if (['gif','apng'].includes(el.dataset.orig?.toLowerCase())) return false;
+    const declared = urlOf(el.dataset.originalurl || el.dataset.original, first)?.href;
+    return first.hostname.startsWith('ac-o.') || first.searchParams.get('type') === 'orig' ||
+      declared === first.href || (first.hostname === 'media.arca.live' && urls.length === 1 && !first.search);
+  }
+
+  function collect(article, base, publicPost = false) {
     const items = [];
     for (const el of article.querySelectorAll('img, video, iframe')) {
       if (el.closest('.arca-emoticon, .emoticon, .comment-list, .article-footer, [hidden]')) continue;
@@ -91,7 +101,8 @@
         const vimeo = url.hostname === 'player.vimeo.com' && url.pathname.startsWith('/video/');
         if (!youtube && !vimeo) continue;
       }
-      items.push({kind, urls, alt: el.getAttribute('alt') || '', loop: el.hasAttribute('loop') || el.dataset.orig === 'gif',
+      items.push({kind, urls, proxyEligible: publicPost && kind === 'img' && originalOnly(urls, el),
+        alt: el.getAttribute('alt') || '', loop: el.hasAttribute('loop') || el.dataset.orig === 'gif',
         muted: el.hasAttribute('muted') || el.dataset.orig === 'gif', poster: urlOf(el.getAttribute('poster'), base)?.href});
     }
     return items;
@@ -162,7 +173,7 @@
 
     function mount(index) {
       const item = items[index], slot = pages.children[index];
-      const media = videoPreviews.get(item) || item.preview || document.createElement(item.kind);
+      const media = videoPreviews.get(item) || item.small || item.preview || document.createElement(item.kind);
       videoPreviews.delete(item);
       item.preview = null;
       if (item.kind === 'img') {
@@ -182,15 +193,28 @@
         media.title = '삽입 영상';
         media.allowFullscreen = true;
       }
-      let source = 0;
+      const small = item.small;
+      let source = small ? -1 : 0;
+      let fallbackTimer;
       media.onerror = () => {
+        clearTimeout(fallbackTimer);
         if (!slot.contains(media)) return;
+        if (source === -1) item.small = null;
         if (++source < item.urls.length) media.src = item.urls[source];
         else slot.textContent = '이 항목을 불러오지 못했어요.';
       };
       slot.replaceChildren(media);
       mounted.set(index, media);
-      if (media.src !== item.urls[0] || media.error || (media.complete && !media.naturalWidth)) media.src = item.urls[0];
+      if (small && small === media) {
+        if (small.complete && !small.naturalWidth) media.onerror();
+        else if (!small.complete) {
+          media.onload = () => clearTimeout(fallbackTimer);
+          fallbackTimer = setTimeout(() => { if (source === -1) media.onerror(); }, 2500);
+        }
+      } else {
+        source = 0;
+        if (media.src !== item.urls[0] || media.error || (media.complete && !media.naturalWidth)) media.src = item.urls[0];
+      }
       if (item.kind === 'video') media.play().catch(() => {});
     }
 
@@ -217,7 +241,7 @@
       if (navigator.connection?.saveData) return;
       prepareVideo(items.slice(current + 1, current + 7).find(item => item.kind === 'video'));
       for (let i = current + 2; i < Math.min(items.length, current + 7); i++) {
-        if (items[i].kind === 'img' && !items[i].preview) prepare(items[i]);
+        if (items[i].kind === 'img' && !items[i].small && !items[i].preview) prepare(items[i]);
       }
     }
 
@@ -288,18 +312,39 @@
     };
   }
 
-  async function readPost(url, signal) {
-    const response = await fetch(url, {credentials:'same-origin', signal});
+  async function readPost(url, signal, publicPost = false) {
+    const response = await fetch(url, {credentials:publicPost ? 'omit' : 'same-origin', signal});
     if (!response.ok || new URL(response.url).origin !== location.origin) throw Error();
     const template = document.createElement('template');
     template.innerHTML = await response.text();
     const article = bodyOf(template.content);
     if (!article) throw Error();
-    return collect(article, url.href);
+    return collect(article, url.href, publicPost);
   }
 
   const cache = new Map();
   const visible = new Set();
+  const transforms = [];
+  let transforming = 0;
+  function runTransforms() {
+    while (!reader && !document.hidden && transforming < 2 && transforms.length) {
+      const {item, link, entry} = transforms.shift();
+      if (!visible.has(link) || cache.get(link.href) !== entry) continue;
+      const url = new URL('https://wsrv.nl/');
+      url.search = new URLSearchParams({url:item.urls[0], w:'480', output:'webp', q:'75'});
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      item.small = img;
+      transforming++;
+      img.src = url.href;
+      const timeout = setTimeout(() => { if (!img.isConnected) img.removeAttribute('src'); }, 45000);
+      img.decode().catch(() => { if (!img.isConnected) item.small = null; }).finally(() => {
+        clearTimeout(timeout);
+        transforming--;
+        runTransforms();
+      });
+    }
+  }
   let timer, busy = false;
   function discard(key) {
     const entry = cache.get(key);
@@ -312,6 +357,7 @@
   }
   async function warm() {
     if (busy || reader || document.hidden || navigator.connection?.saveData) return;
+    runTransforms();
     const now = Date.now();
     for (const [key, entry] of cache) if (now - entry.time > 120000) discard(key);
     const link = [...visible].find(a => a.isConnected && !cache.has(a.href));
@@ -327,14 +373,17 @@
     }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
-    const promise = readPost(new URL(key), controller.signal);
+    const promise = readPost(new URL(key), controller.signal, true);
     cache.set(key, {time:now, promise});
     try {
       const items = await promise;
+      const firstImages = items.filter(i => i.kind === 'img').slice(0, 4);
+      for (const item of firstImages.filter(i => i.proxyEligible)) transforms.push({item, link, entry:cache.get(key)});
+      runTransforms();
       if (!reader && visible.has(link) && videoPreviews.size < 2) {
         prepareVideo(items.slice(0, 4).find(item => item.kind === 'video'));
       }
-      for (const item of items.filter(i => i.kind === 'img').slice(0, 4)) {
+      for (const item of firstImages.filter(i => !i.proxyEligible)) {
         if (reader || document.hidden || !link.isConnected || !visible.has(link)) break;
         const img = prepare(item);
         const limit = setTimeout(() => { if (item.preview === img) { item.preview = null; img.removeAttribute('src'); } }, 8000);
@@ -375,7 +424,7 @@
       cache.delete(url.href);
       let items;
       if (entry && Date.now() - entry.time < 120000) {
-        try { items = await entry.promise; } catch {}
+        try { items = await entry.promise; if (!items.length) items = null; } catch {}
       }
       if (!view.signal.aborted && !items) items = await readPost(url, view.signal);
       if (!view.signal.aborted) view.show(items);
