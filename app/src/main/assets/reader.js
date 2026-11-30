@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         아카라이브 만화 뷰어
 // @namespace    arca-gallery.local
-// @version      1.0.0
+// @version      1.1.0
 // @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
 // @match        https://arca.live/*
 // @match        https://www.arca.live/*
@@ -21,6 +21,14 @@
   const bodyOf = doc => doc.querySelector('.article-content') ||
     doc.querySelector('.article-body .fr-view, .article-body');
   let reader;
+
+  function prepare(item) {
+    const img = new Image();
+    img.fetchPriority = 'low';
+    item.preview = img;
+    img.src = item.urls[0];
+    return img;
+  }
 
   function urlOf(value, base) {
     if (!value?.trim()) return null;
@@ -127,8 +135,10 @@
 
     function mount(index) {
       const item = items[index], slot = pages.children[index];
-      const media = document.createElement(item.kind);
+      const media = item.preview || document.createElement(item.kind);
+      item.preview = null;
       if (item.kind === 'img') {
+        media.fetchPriority = index === current ? 'high' : 'auto';
         media.alt = item.alt;
         media.draggable = false;
       } else if (item.kind === 'video') {
@@ -151,7 +161,7 @@
       };
       slot.replaceChildren(media);
       mounted.set(index, media);
-      media.src = item.urls[0];
+      if (media.src !== item.urls[0] || (media.complete && !media.naturalWidth)) media.src = item.urls[0];
     }
 
     function update() {
@@ -173,6 +183,10 @@
       }
       for (let i = Math.max(0, current - 1); i <= Math.min(items.length - 1, current + 1); i++) {
         if (wanted(i) && !mounted.has(i)) mount(i);
+      }
+      if (navigator.connection?.saveData) return;
+      for (let i = current + 2; i < Math.min(items.length, current + 7); i++) {
+        if (items[i].kind === 'img' && !items[i].preview) prepare(items[i]);
       }
     }
 
@@ -218,8 +232,8 @@
     dialog.showModal();
     return {
       signal:controller.signal,
-      show(article) {
-        items = collect(article, url.href);
+      show(mediaItems) {
+        items = mediaItems;
         const fragment = document.createDocumentFragment();
         for (const _ of items) fragment.append(document.createElement('section'));
         pages.replaceChildren(fragment);
@@ -231,16 +245,89 @@
     };
   }
 
+  async function readPost(url, signal) {
+    const response = await fetch(url, {credentials:'same-origin', signal});
+    if (!response.ok || new URL(response.url).origin !== location.origin) throw Error();
+    const template = document.createElement('template');
+    template.innerHTML = await response.text();
+    const article = bodyOf(template.content);
+    if (!article) throw Error();
+    return collect(article, url.href);
+  }
+
+  const cache = new Map();
+  const visible = new Set();
+  let timer, busy = false;
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(warm, 300);
+  }
+  async function warm() {
+    if (busy || reader || document.hidden || navigator.connection?.saveData) return;
+    const now = Date.now();
+    for (const [key, entry] of cache) if (now - entry.time > 120000) cache.delete(key);
+    const link = [...visible].find(a => a.isConnected && !cache.has(a.href));
+    if (!link) return;
+    busy = true;
+    const key = link.href;
+    // Only keep the nearest candidates. Avoid repeatedly evicting visible links.
+    if (cache.size >= 16) {
+      const active = new Set([...visible].map(a => a.href));
+      const oldest = [...cache.keys()].find(k => !active.has(k));
+      if (!oldest) { busy = false; return; }
+      cache.delete(oldest);
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    const promise = readPost(new URL(key), controller.signal);
+    cache.set(key, {time:now, promise});
+    try {
+      const items = await promise;
+      for (const item of items.filter(i => i.kind === 'img').slice(0, 4)) {
+        if (reader || document.hidden || !link.isConnected || !visible.has(link)) break;
+        const img = prepare(item);
+        const limit = setTimeout(() => { if (item.preview === img) { item.preview = null; img.removeAttribute('src'); } }, 8000);
+        try { await img.decode(); } catch {} finally { clearTimeout(limit); }
+      }
+    } catch { /* A foreground tap retries failed background requests. */ }
+    finally { clearTimeout(timeout); busy = false; schedule(); }
+  }
+  function watchList() {
+    if (postPath.test(location.pathname) || navigator.connection?.saveData) return;
+    const observer = new IntersectionObserver(entries => {
+      for (const e of entries) {
+        if (e.isIntersecting) visible.add(e.target);
+        else visible.delete(e.target);
+      }
+      schedule();
+    });
+    function watch(link) {
+      const url = urlOf(link.href, location.href);
+      if (url?.origin === location.origin && postPath.test(url.pathname) && !url.hash) observer.observe(link);
+    }
+    document.querySelectorAll('a[href]').forEach(watch);
+    new MutationObserver(records => {
+      for (const r of records) for (const el of r.addedNodes) {
+        if (el.nodeType !== 1) continue;
+        if (el.matches('a[href]')) watch(el);
+        el.querySelectorAll('a[href]').forEach(watch);
+      }
+    }).observe(document.body, {subtree:true, childList:true});
+    document.addEventListener('visibilitychange', schedule);
+  }
+
   async function fromList(url) {
     reader?.close();
     const view = reader = openReader(url, true);
     try {
-      const response = await fetch(url, {credentials:'same-origin', signal:view.signal});
-      if (!response.ok || new URL(response.url).origin !== location.origin) throw Error();
-      const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-      const article = bodyOf(doc);
-      if (!article) throw Error();
-      if (!view.signal.aborted) view.show(article);
+      const entry = cache.get(url.href);
+      cache.delete(url.href);
+      let items;
+      if (entry && Date.now() - entry.time < 120000) {
+        try { items = await entry.promise; } catch {}
+      }
+      if (!view.signal.aborted && !items) items = await readPost(url, view.signal);
+      if (!view.signal.aborted) view.show(items);
     } catch {
       if (!view.signal.aborted) view.fail();
     }
@@ -262,15 +349,17 @@
     reader?.close();
     reader = null;
     if (history.state?.[stateKey]) fromList(new URL(location.href));
+    else schedule();
   });
 
   function start() {
-    if (!postPath.test(location.pathname) || reader) return;
+    if (!postPath.test(location.pathname)) { watchList(); return; }
+    if (reader) return;
     const article = bodyOf(document);
     if (!article) return; // Keep login, permission and error pages usable.
     article.querySelectorAll('video').forEach(video => video.pause());
     reader = openReader(new URL(location.href), false);
-    reader.show(article);
+    reader.show(collect(article, location.href));
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
   else start();
