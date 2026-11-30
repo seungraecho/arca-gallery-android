@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         아카라이브 만화 뷰어
 // @namespace    arca-gallery.local
-// @version      2.0.0
+// @version      2.1.0
 // @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
 // @match        https://arca.live/*
 // @match        https://www.arca.live/*
@@ -129,93 +129,159 @@
     :host { all:initial; color-scheme:dark }
     dialog { position:fixed; inset:0; width:100%; height:100%; max-width:none; max-height:none;
       box-sizing:border-box; margin:0; padding:0; border:0; background:#090a0b; color:#fafafa;
-      font:15px/1.4 system-ui,sans-serif; overscroll-behavior:contain }
-    dialog[open] { display:flex; flex-direction:column }
+      font:15px/1.4 system-ui,sans-serif; overscroll-behavior:contain; overflow:hidden }
+    dialog[open] { display:block }
     dialog::backdrop { background:#090a0b }
-    main { flex:1; min-height:0; position:relative; display:grid; place-items:center }
+    main { position:absolute; inset:0; display:grid; place-items:center }
     .pages { position:absolute; inset:0; display:flex; overflow-x:auto; overflow-y:hidden;
       scroll-snap-type:x mandatory; overscroll-behavior:contain; scrollbar-width:none; direction:ltr }
     .pages::-webkit-scrollbar { display:none }
-    section { flex:0 0 100%; min-width:0; height:100%; display:grid; place-items:center;
-      scroll-snap-align:center; scroll-snap-stop:always }
+    section { position:relative; flex:0 0 100%; min-width:0; height:100%; display:grid; place-items:center;
+      scroll-snap-align:center; scroll-snap-stop:always; overflow:hidden; touch-action:pan-x }
+    section > button { margin-top:12px }
+    section.loading::after { content:''; position:absolute; left:50%; top:50%; width:34px; height:34px; margin:-17px;
+      border:3px solid #ffffff26; border-top-color:#c9d1ff; border-radius:50%; animation:spin .8s linear infinite; pointer-events:none }
+    @keyframes spin { to { transform:rotate(360deg) } }
     img,video { display:block; width:100%; height:100%; min-height:0; min-width:0; object-fit:contain }
     iframe { border:0; width:100%; height:100%; max-height:56.25vw }
-    footer { display:grid; grid-template-columns:1fr auto 1fr; align-items:center;
-      padding:4px max(12px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
-      background:#101113; color:#d7d9dc }
-    nav { display:flex; align-items:center; gap:6px }
-    output { min-width:54px; text-align:center; font-size:13px; font-variant-numeric:tabular-nums }
     button { font:inherit; color:inherit; background:transparent; border:0; padding:0 12px;
-      min-width:44px; min-height:44px; cursor:pointer; border-radius:8px }
-    button:disabled { opacity:.25; cursor:default }
+      min-width:44px; min-height:44px; cursor:pointer; border-radius:10px; -webkit-tap-highlight-color:transparent }
+    button:disabled { opacity:.3; cursor:default }
     button:focus-visible { outline:2px solid #ddd; outline-offset:-3px }
-    .back { justify-self:end } .menu { justify-self:start } nav button { font-size:24px }
-    .jump { font-size:14px; padding:0 4px }
-    .panel { position:absolute; bottom:calc(54px + env(safe-area-inset-bottom)); left:10px;
-      z-index:3; padding:8px; background:#24262b; border-radius:10px; box-shadow:0 4px 18px #0008 }
-    .panel button,.panel label {display:block;text-align:left;width:100%;box-sizing:border-box}
-    .panel label {padding:12px 8px}
-    form.panel {left:50%;top:18%;bottom:auto;transform:translateX(-50%);white-space:nowrap}
-    form input {font:inherit;width:5em;padding:8px} form.panel button {display:inline;width:auto}
-    section {overflow:hidden; touch-action:pan-x}
-    section.zoomed {touch-action:none}
-    footer {z-index:2} .panel input {font-size:16px}
-    .status { z-index:1; margin:16px; text-align:center; color:#d7d9dc }
-    .status a { display:block; margin:12px; color:#fff }
+    button:active:not(:disabled) { background:#ffffff1a }
 
-    .tools, .page-tools {display:flex;align-items:center}
-    .tools button {padding:0 5px}
-    .page-tools {flex-direction:column;min-width:0}
-    .slider {width:100%;height:22px;margin:0;accent-color:#a6b5ff}
-    .options {bottom:72px;max-height:calc(100% - 88px);overflow:auto;min-width:min(265px,85vw)}
-    details summary {cursor:pointer;padding:12px 8px;font-weight:600;list-style:none}
-    details summary::after {content:'⌄';float:right}
-    details[open] summary::after {content:'⌃'}
-    .options details label {display:flex;align-items:center;justify-content:space-between;gap:12px}
-    .options input {accent-color:#a6b5ff}
-    .layout-preview {display:block;text-align:center;font-size:24px;color:#b9c4ff}
-    .overview {position:absolute;inset:auto 0 0;z-index:5;background:#202126;border-radius:16px 16px 0 0;height:55%;display:flex;flex-direction:column;padding:0 8px 8px;box-sizing:border-box}
-    .overview.full {height:100%}
-    .overview header {display:flex;align-items:center;justify-content:space-between;touch-action:none}
-    .thumbs {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;overflow:auto;gap:6px;overscroll-behavior:contain}
-    .thumbs button {position:relative;aspect-ratio:3/4;background:#32343a;overflow:hidden;padding:0}
-    .thumbs [aria-current=true] {outline:3px solid #a6b5ff;outline-offset:-3px}
-    .thumbs img,.thumbs video {object-fit:cover;pointer-events:none}
-    .thumbs b {position:absolute;right:5px;bottom:5px;background:#181923dd;color:white;border-radius:7px;padding:2px 6px}
-    .pages.vertical {flex-direction:column;overflow:hidden auto;scroll-snap-type:y mandatory}
-    .pages.vertical section {width:100%;min-height:0;touch-action:pan-y}
-    .pages.free {scroll-snap-type:none}
-    .pages section.zoomed {touch-action:none}
-    .pages.unfit section {display:flex;overflow:auto;touch-action:pan-x pan-y}
-    .pages.unfit section img,.pages.unfit section video {width:auto;height:auto;min-width:auto;min-height:auto;margin:auto;flex:none}
-    @media(max-width:360px){footer {padding-inline:3px} nav {gap:0} .tools button,.back {padding-inline:3px}}
+    /* Bars float over the page so hiding them never resizes the reading area. */
+    .top, footer { position:absolute; left:0; right:0; z-index:4; transition:transform .2s ease, opacity .2s ease }
+    .top { top:0; display:flex; align-items:center; gap:4px; min-height:52px; box-sizing:border-box;
+      padding:max(4px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) 12px max(4px,env(safe-area-inset-left));
+      background:linear-gradient(#000000d9 55%,#0000) }
+    .top .back { font-size:15px; padding:0 10px; white-space:nowrap }
+    .top h1 { flex:1; min-width:0; margin:0; font-size:15px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+    footer { bottom:0; display:flex; flex-direction:column; gap:2px; box-sizing:border-box;
+      padding:14px max(12px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+      background:linear-gradient(#0000,#000000e0 40%); color:#e3e5e8 }
+    .bar { display:grid; grid-template-columns:1fr auto 1fr; align-items:center }
+    .bar .menu { justify-self:start; font-size:20px } .bar .grid-button { justify-self:end; font-size:20px }
+    nav { display:flex; align-items:center; gap:4px } nav button { font-size:26px }
+    output { display:inline-block; min-width:64px; text-align:center; font-size:14px; font-variant-numeric:tabular-nums }
+    .jump { padding:0 4px; border-radius:16px; background:#ffffff14 }
+    .slider { width:100%; height:28px; margin:0; accent-color:#a6b5ff }
+    dialog.bare .top { transform:translateY(-100%); opacity:0 }
+    dialog.bare footer { transform:translateY(100%); opacity:0 }
+    .mini { position:absolute; z-index:3; right:max(10px,env(safe-area-inset-right)); bottom:max(10px,env(safe-area-inset-bottom));
+      padding:2px 8px; border-radius:10px; background:#000a; color:#d7d9dc; font-size:12px; font-variant-numeric:tabular-nums;
+      opacity:0; transition:opacity .2s; pointer-events:none }
+    dialog.bare .mini:not(:empty) { opacity:1 }
+
+    .status { z-index:1; margin:16px; display:flex; flex-direction:column; align-items:center; gap:12px; text-align:center; color:#d7d9dc }
+    .status.busy::before { content:''; width:34px; height:34px; border:3px solid #ffffff26; border-top-color:#c9d1ff;
+      border-radius:50%; animation:spin .8s linear infinite }
+    .status a { display:block; margin:4px; color:#fff }
+    .status button { background:#ffffff1a }
+
+    .scrim { position:absolute; inset:0; z-index:5; background:#0008 }
+    .sheet { position:absolute; left:0; right:0; bottom:0; z-index:6; box-sizing:border-box; max-height:85%;
+      display:flex; flex-direction:column; background:#1d1f24; border-radius:18px 18px 0 0; box-shadow:0 -6px 24px #0009;
+      padding:0 max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+      animation:rise .18s ease-out }
+    @keyframes rise { from { transform:translateY(40px); opacity:0 } }
+    .grab { flex:none; align-self:stretch; height:22px; display:grid; place-items:center; touch-action:none; cursor:grab }
+    .grab::before { content:''; width:40px; height:4px; border-radius:2px; background:#ffffff40 }
+    .options { overflow:auto; overscroll-behavior:contain }
+    .actions { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; padding:4px 0 10px; border-bottom:1px solid #ffffff14 }
+    .actions button { display:flex; flex-direction:column; align-items:center; gap:6px; padding:10px 2px; font-size:12px; color:#d7d9dc; background:#ffffff0d }
+    .actions svg { width:24px; height:24px; fill:none; stroke:#c9d1ff; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+    .options h2 { margin:14px 4px 4px; font-size:13px; font-weight:600; color:#9aa0aa }
+    .field, .switch { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:48px; padding:0 4px }
+    .seg { display:flex; padding:3px; border-radius:12px; background:#ffffff12 }
+    .seg button { min-height:34px; padding:0 12px; border-radius:9px; font-size:14px; color:#c3c7ce }
+    .seg button[aria-pressed=true] { background:#a6b5ff; color:#11131a; font-weight:600 }
+    .switch input { appearance:none; -webkit-appearance:none; flex:none; position:relative; width:44px; height:26px; margin:0;
+      border-radius:13px; background:#4a4d55; transition:background .15s; cursor:pointer }
+    .switch input::before { content:''; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%;
+      background:#fff; transition:transform .15s }
+    .switch input:checked { background:#7f8fff } .switch input:checked::before { transform:translateX(18px) }
+    .switch input:disabled { opacity:.35 } .switch:has(input:disabled) { color:#ffffff66 }
+    .switch input:focus-visible { outline:2px solid #ddd; outline-offset:2px }
+
+    .overview { height:60% } .overview.full { height:100%; max-height:100%; border-radius:0 }
+    .overview header { flex:none; display:flex; align-items:center; gap:4px; padding:0 0 8px }
+    .overview header b { flex:1; padding-left:4px; font-size:14px; color:#c3c7ce }
+    .overview header button { font-size:14px; background:#ffffff12; min-height:36px }
+    .thumbs { flex:1; min-height:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:max-content;
+      align-content:start; gap:6px; overflow:auto; overscroll-behavior:contain }
+    .thumbs button { position:relative; aspect-ratio:3/4; padding:0; border-radius:8px; background:#32343a; overflow:hidden }
+    .thumbs [aria-current=true] { outline:3px solid #a6b5ff; outline-offset:-3px }
+    .thumbs img,.thumbs video { object-fit:cover; pointer-events:none }
+    .thumbs b { position:absolute; right:5px; bottom:5px; background:#181923dd; color:#fff; border-radius:7px; padding:2px 6px; font-size:12px }
+
+    .panel { position:absolute; z-index:6; padding:8px; background:#24262b; border-radius:12px; box-shadow:0 4px 18px #0008 }
+    form.panel { left:50%; top:18%; transform:translateX(-50%); white-space:nowrap }
+    form.panel label { padding:12px 8px } form input { font:inherit; font-size:16px; width:5em; padding:8px }
+
+    .end { position:absolute; inset:0; z-index:7; display:grid; place-items:center; background:#000b; padding:24px }
+    .end .card { width:min(320px,100%); box-sizing:border-box; padding:22px 18px 16px; border-radius:18px; background:#1d1f24;
+      text-align:center; display:flex; flex-direction:column; gap:8px; animation:rise .18s ease-out }
+    .end b { font-size:18px } .end p { margin:0 0 8px; color:#9aa0aa; font-size:14px }
+    .end button { background:#ffffff12 } .end .end-list { background:#a6b5ff; color:#11131a; font-weight:600 }
+
+    .hint { position:absolute; inset:0; z-index:3; display:flex; pointer-events:none; animation:fade 2.6s ease forwards }
+    .hint.vertical { flex-direction:column }
+    .hint span { flex:1; display:grid; place-items:center; color:#fff; font-size:14px; background:#3c4aa055; border:1px dashed #ffffff55 }
+    .hint span:nth-child(2) { background:#0000 }
+    @keyframes fade { 0%,70% { opacity:1 } to { opacity:0 } }
+
+    .pages.vertical { flex-direction:column; overflow:hidden auto; scroll-snap-type:y mandatory }
+    .pages.vertical section { width:100%; min-height:0; touch-action:pan-y }
+    .pages.free { scroll-snap-type:none }
+    section.zoomed, .pages section.zoomed { touch-action:none }
+    .pages.unfit section { display:flex; overflow:auto; touch-action:pan-x pan-y }
+    .pages.unfit section img,.pages.unfit section video { width:auto; height:auto; min-width:auto; min-height:auto; margin:auto; flex:none }
+    @media (prefers-reduced-motion:reduce) { .top,footer,.mini { transition:none } .sheet,.end .card { animation:none } }
+    @media(max-width:360px){ nav { gap:0 } .bar button { padding-inline:6px } }
     [hidden] { display:none!important }
   `;
 
   function openReader(url, pushed) {
     const host = document.createElement('div');
     const root = host.attachShadow({mode:'open'});
+    const icon = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
     root.innerHTML = `<style>${css}</style><dialog aria-label="게시글 갤러리">
-      <main><div class="pages"></div><div class="status" role="status"></div></main>
-      <div class="panel options" hidden><button class="save">현재 미디어 저장</button><button class="save-all">전체 미디어 저장</button>
-      <button class="article">게시글 보기</button><button class="comments">댓글 보기</button>
-      <details><summary>고급</summary><span class="layout-preview" aria-hidden="true"></span>
-      <label>방향 <select class="axis"><option value="x">가로</option><option value="y">세로</option></select></label>
-      <label>레이아웃 <select class="layout"><option value="1">한 장</option><option value="2">두 장</option><option value="auto">자동</option></select></label>
-      <label>표지는 한 장으로 <input class="cover" type="checkbox"></label>
-      <label>역방향 <input class="reverse" type="checkbox"></label>
-      <label>페이지 단위로 넘기기 <input class="snap" type="checkbox" checked></label>
-      <label>페이지 즉시 넘기기 <input class="instant" type="checkbox" checked></label>
-      <label>페이지를 화면에 맞추기 <input class="fit" type="checkbox" checked></label>
-      <label>확대 화면 유지 <input type="checkbox" class="keep"></label>
-      <label>목록에 사진 미리보기 <input class="strip" type="checkbox" checked></label></details></div>
-      <aside class="overview" hidden aria-label="미디어 한눈에 보기"><header><button class="expand">전체 화면 ⌃</button><button class="dismiss">닫기</button></header><div class="thumbs"></div></aside>
+      <main><div class="pages"></div><div class="status busy" role="status"></div></main>
+      <div class="hint" hidden aria-hidden="true"><span>이전</span><span>메뉴 보기·숨기기</span><span>다음</span></div>
+      <span class="mini" aria-hidden="true"></span>
+      <header class="top"><button class="back" aria-label="목록으로 돌아가기">‹ 목록</button><h1 class="title"></h1></header>
+      <footer><input class="slider" type="range" min="1" step="1" aria-label="페이지 조절">
+      <div class="bar"><button class="menu" aria-expanded="false" aria-label="메뉴">☰</button>
+      <nav aria-label="미디어 이동"><button class="prev" aria-label="이전 항목">‹</button>
+      <button class="jump" aria-label="페이지 지정"><output aria-live="polite"></output></button><button class="next" aria-label="다음 항목">›</button></nav>
+      <button class="grid-button" aria-label="미디어 한눈에 보기">⊞</button></div></footer>
+      <div class="scrim" hidden></div>
+      <div class="sheet options" hidden role="dialog" aria-label="메뉴"><div class="grab" aria-hidden="true"></div>
+      <div class="actions">
+      <button class="save">${icon('M12 4v11M7 10l5 5 5-5M5 20h14')}이 장 저장</button>
+      <button class="save-all">${icon('M12 3v9M8 8l4 4 4-4M5 15v4h14v-4')}전체 저장</button>
+      <button class="article">${icon('M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5')}게시글</button>
+      <button class="comments">${icon('M5 5h14v10H10l-4 4v-4H5z')}댓글</button></div>
+      <h2>보기 설정</h2>
+      <div class="field"><span>넘기는 방향</span><div class="seg" data-for="axis" role="group" aria-label="넘기는 방향"><button value="x">가로</button><button value="y">세로</button></div>
+      <select class="axis" hidden><option value="x">가로</option><option value="y">세로</option></select></div>
+      <div class="field"><span>한 화면에</span><div class="seg" data-for="layout" role="group" aria-label="한 화면에 보이는 장 수"><button value="1">한 장</button><button value="2">두 장</button><button value="auto">자동</button></div>
+      <select class="layout" hidden><option value="1">한 장</option><option value="2">두 장</option><option value="auto">자동</option></select></div>
+      <label class="switch">표지는 한 장으로 <input class="cover" type="checkbox"></label>
+      <label class="switch">역방향으로 읽기 <input class="reverse" type="checkbox"></label>
+      <label class="switch">페이지 단위로 넘기기 <input class="snap" type="checkbox" checked></label>
+      <label class="switch">페이지 즉시 넘기기 <input class="instant" type="checkbox" checked></label>
+      <label class="switch">페이지를 화면에 맞추기 <input class="fit" type="checkbox" checked></label>
+      <label class="switch">확대 배율 유지 <input type="checkbox" class="keep"></label>
+      <label class="switch">목록에 사진 미리보기 <input class="strip" type="checkbox" checked></label></div>
+      <aside class="sheet overview" hidden aria-label="미디어 한눈에 보기"><div class="grab" aria-hidden="true"></div>
+      <header><b class="overview-count"></b><button class="expand">크게</button><button class="dismiss">닫기</button></header><div class="thumbs"></div></aside>
       <form class="panel picker" hidden><label>페이지 <input type="number" inputmode="numeric" min="1" required></label>
       <button type="submit">이동</button><button type="button" class="cancel">취소</button></form>
-      <footer><div class="tools"><button class="menu" aria-expanded="false">☰ 메뉴</button><button class="grid-button" aria-label="미디어 한눈에 보기">⊞</button></div><div class="page-tools"><input class="slider" type="range" min="1" step="1" aria-label="페이지 조절">
-      <nav aria-label="미디어 이동"><button class="prev" aria-label="이전 항목">‹</button>
-      <button class="jump" aria-label="페이지 지정"><output aria-live="polite"></output></button><button class="next" aria-label="다음 항목">›</button></nav></div>
-      <button class="back" aria-label="목록으로 돌아가기">‹ 목록</button></footer></dialog>`;
+      <div class="end" hidden role="dialog" aria-label="마지막 장"><div class="card"><b>마지막 장이에요</b><p class="end-count"></p>
+      <button class="end-list">목록으로</button><button class="end-first">처음부터 보기</button><button class="end-comments">댓글 보기</button></div></div>
+      </dialog>`;
     document.body.append(host);
     const get = selector => root.querySelector(selector);
     const dialog = get('dialog'), pages = get('.pages'), status = get('.status');
@@ -256,6 +322,26 @@
         arrange();
       };
     }
+    // Segmented buttons drive the hidden selects so saved settings keep one code path.
+    const segments = [...root.querySelectorAll('.seg')];
+    function syncSegments() {
+      for (const seg of segments) {
+        const value = get('.' + seg.dataset.for).value;
+        for (const button of seg.children) button.setAttribute('aria-pressed', String(button.value === value));
+      }
+    }
+    for (const seg of segments) seg.onclick = e => {
+      const button = e.target.closest('button'), control = get('.' + seg.dataset.for);
+      if (!button || control.value === button.value) return;
+      control.value = button.value;
+      control.onchange();
+    };
+    const top = get('.top'), footer = get('footer'), mini = get('.mini');
+    function setChrome(show) {
+      dialog.classList.toggle('bare', !show);
+      top.inert = footer.inert = !show;
+    }
+    const chromeShown = () => !dialog.classList.contains('bare');
     let groups = [], groupOf = [], position = [], groupIndex = 0;
     const vertical = () => settings.axis === 'y';
     const extent = () => vertical() ? pages.clientHeight : pages.clientWidth;
@@ -264,7 +350,7 @@
       pages.classList.toggle('vertical', vertical());
       pages.classList.toggle('free', !settings.snap);
       pages.classList.toggle('unfit', !settings.fit);
-      get('.layout-preview').textContent = (vertical() ? (settings.reverse ? '↑' : '↓') : (settings.reverse ? '←' : '→')) + (dual ? ' ▯▯' : ' ▯');
+      syncSegments();
       get('.cover').disabled = !dual;
       groups = []; groupOf = []; position = [];
       for (let i = 0; i < items.length;) {
@@ -313,18 +399,31 @@
     slider.oninput = () => jump(slider.valueAsNumber-1,false);
     function expand(full) {
       overview.classList.toggle('full',full);
-      get('.expand').textContent = full ? '줄이기 ⌄' : '전체 화면 ⌃';
+      get('.expand').textContent = full ? '작게' : '크게';
     }
     get('.expand').onclick = () => expand(!overview.classList.contains('full'));
     get('.dismiss').onclick = closePanels;
-    const handle = get('.overview header');
-    let handleY;
-    handle.onpointerdown = e => { handleY = e.clientY; };
-    handle.onpointerup = e => {
-      if (Math.abs(e.clientY-handleY)>35) expand(e.clientY < handleY);
-    };
+    const scrim = get('.scrim'), options = get('.options'), end = get('.end');
+    scrim.onclick = closePanels;
+    // Drag a sheet's handle: up enlarges the overview, down shrinks it or closes the sheet.
+    for (const handle of root.querySelectorAll('.grab, .overview header')) {
+      let startY = null;
+      handle.addEventListener('pointerdown', e => { startY = e.clientY; });
+      handle.addEventListener('pointerup', e => {
+        if (startY === null) return;
+        const dy = e.clientY - startY;
+        startY = null;
+        if (Math.abs(dy) < 35) return;
+        const sheet = handle.closest('.sheet');
+        if (sheet === overview && dy < 0) expand(true);
+        else if (sheet === overview && overview.classList.contains('full')) expand(false);
+        else if (dy > 0) closePanels();
+      });
+      handle.addEventListener('pointercancel', () => { startY = null; });
+    }
     get('.grid-button').onclick = () => {
-      closePanels(); expand(false); overview.hidden = false;
+      closePanels(); expand(false); overview.hidden = scrim.hidden = false;
+      get('.overview-count').textContent = `전체 ${items.length}장`;
       const fragment = document.createDocumentFragment();
       items.forEach((item,i) => {
         const button = document.createElement('button');
@@ -364,18 +463,28 @@
       media.style.transform = zoom === 1 ? '' : `translate(${panX}px,${panY}px) scale(${zoom})`;
       pages.children[current].classList.toggle('zoomed',zoom > 1);
     }
+    const panelOpen = () => !overview.hidden || !options.hidden || !get('.picker').hidden || !end.hidden;
     function closePanels() {
-      get('.options').hidden = get('.picker').hidden = overview.hidden = true;
+      options.hidden = get('.picker').hidden = overview.hidden = scrim.hidden = end.hidden = true;
       thumbObserver?.disconnect();
       thumbs.replaceChildren();
       get('.menu').setAttribute('aria-expanded','false');
     }
     get('.menu').onclick = () => {
-      const open = get('.options').hidden;
+      const open = options.hidden;
       closePanels();
-      get('.options').hidden = !open;
+      options.hidden = scrim.hidden = !open;
       get('.menu').setAttribute('aria-expanded', String(open));
     };
+    function showEnd() {
+      closePanels();
+      get('.end-count').textContent = `${items.length}장을 모두 봤어요.`;
+      end.hidden = false;
+      get('.end-list').focus();
+    }
+    end.onclick = e => { if (e.target === end) closePanels(); };
+    get('.end-first').onclick = () => { closePanels(); jump(0,false); };
+    get('.end-comments').onclick = () => openArticle(true);
     get('.jump').onclick = () => {
       closePanels();
       const input = get('.picker input');
@@ -456,9 +565,10 @@
       }).catch(() => {}).finally(() => clearTimeout(timer));
     }
 
-    function message(text, original = false) {
+    function message(text, original = false, busy = false) {
       status.textContent = text;
       status.hidden = !text;
+      status.classList.toggle('busy', busy);
       if (original) {
         const link = document.createElement('a');
         link.href = url.href;
@@ -514,6 +624,7 @@
       function failed() {
         recovering.delete(index);
         failedPages.add(index);
+        slot.classList.remove('loading');
         const button = document.createElement('button');
         button.textContent = '다시 시도';
         button.style.touchAction = 'none';
@@ -556,6 +667,14 @@
         source = 0;
         if (media.src !== item.urls[0] || media.error || (media.complete && !media.naturalWidth)) media.src = item.urls[0];
       }
+      // Show a spinner until the page has something to draw.
+      const pending = item.kind === 'img' ? !(media.complete && media.naturalWidth) : item.kind === 'video' && media.readyState < 2;
+      slot.classList.toggle('loading', pending);
+      if (pending) {
+        const done = () => slot.classList.remove('loading');
+        media.addEventListener(item.kind === 'video' ? 'loadeddata' : 'load', done, {once:true});
+        media.addEventListener('error', () => { if (!slot.contains(media)) done(); });
+      }
       if (item.kind === 'video' && media.autoplay) media.play().catch(() => {});
     }
 
@@ -566,8 +685,8 @@
       slider.hidden = !items.length; slider.disabled = items.length < 2;
       get('.grid-button').disabled = !items.length;
       prev.disabled = groupIndex === 0;
-      next.disabled = groupIndex >= groups.length - 1;
-      count.textContent = items.length ? `${current + 1} / ${items.length}` : '';
+      next.disabled = !items.length; // At the last page it opens the end card.
+      count.textContent = mini.textContent = items.length ? `${current + 1} / ${items.length}` : '';
       get('nav').hidden = !items.length;
       // Keep neighbors ready without starting other video players.
       const group = groups[groupIndex] || [current];
@@ -597,18 +716,36 @@
     }
 
     function step(delta) {
+      if (delta > 0 && items.length && groupIndex >= groups.length - 1) { showEnd(); return; }
       const group = groups[groupIndex + delta];
       if (group) jump(group[0]);
     }
+    // Reading taps: the outer thirds turn pages and hide the bars, the middle third shows or hides them.
     pages.addEventListener('click', event => {
-      if (!overview.hidden || !get('.options').hidden || !get('.picker').hidden) { closePanels(); return; }
-      if (performance.now() < suppressTap) return;
-      const slot = event.target.closest('section');
-      if (!slot || event.target.localName !== 'img' || event.button !== 0) return;
+      if (panelOpen()) { closePanels(); return; }
+      if (performance.now() < suppressTap || event.button !== 0 || !items.length) return;
+      if (event.target.closest('button, video, iframe, a')) return;
       const bounds = pages.getBoundingClientRect();
-      const before = vertical() ? event.clientY < bounds.top+bounds.height/2 : event.clientX < bounds.left+bounds.width/2;
-      step(before !== settings.reverse ? -1 : 1);
+      const ratio = vertical() ? (event.clientY-bounds.top)/bounds.height : (event.clientX-bounds.left)/bounds.width;
+      if (ratio > 1/3 && ratio < 2/3) { setChrome(!chromeShown()); return; }
+      step((ratio <= 1/3) !== settings.reverse ? -1 : 1);
+      setChrome(false);
     });
+    // A swipe turns the page natively; hide the bars, and past the last page offer the end card.
+    let swipe = null;
+    pages.addEventListener('touchstart', e => {
+      swipe = e.touches.length === 1 && zoom === 1 ? {x:e.touches[0].clientX, y:e.touches[0].clientY, group:groupIndex} : null;
+    }, {passive:true});
+    pages.addEventListener('touchend', e => {
+      if (!swipe || e.touches.length || !e.changedTouches.length) { swipe = null; return; }
+      const dx = e.changedTouches[0].clientX - swipe.x, dy = e.changedTouches[0].clientY - swipe.y;
+      const along = vertical() ? dy : dx, across = vertical() ? dx : dy;
+      const atEnd = swipe.group === groupIndex && groupIndex >= groups.length - 1;
+      swipe = null;
+      if (Math.abs(along) < 50 || Math.abs(along) < Math.abs(across)) return;
+      setChrome(false);
+      if (atEnd && (along < 0) !== settings.reverse) showEnd();
+    }, {passive:true});
     pages.addEventListener('scroll', () => {
       if (!extent() || !groups.length) return;
       const index = Math.max(0,Math.min(groups.length-1,Math.round((vertical()?pages.scrollTop:pages.scrollLeft)/extent())));
@@ -667,8 +804,8 @@
         step((dx < 0 ? 1 : -1)*(settings.reverse?-1:1));
       }
     }, {passive:false});
-    get('.back').onclick = leave;
-    dialog.addEventListener('cancel', e => { e.preventDefault(); if (!overview.hidden || !get('.options').hidden || !get('.picker').hidden) closePanels(); else leave(); });
+    get('.back').onclick = get('.end-list').onclick = leave;
+    dialog.addEventListener('cancel', e => { e.preventDefault(); if (panelOpen()) closePanels(); else leave(); });
     dialog.addEventListener('keydown', e => {
       if (['video','input','select'].includes(e.composedPath()[0]?.localName)) return;
       if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
@@ -677,10 +814,19 @@
       }
     });
     window.__arcaCloseGalleryPanel = () => {
-      if (overview.hidden && get('.options').hidden && get('.picker').hidden) return false;
+      if (!panelOpen()) return false;
       closePanels(); return true;
     };
-    message('불러오는 중…');
+    function showHint() {
+      try { if (localStorage.getItem('arcaGallery.hintSeen')) return; localStorage.setItem('arcaGallery.hintSeen', '1'); } catch { return; }
+      const hint = get('.hint');
+      const labels = settings.reverse ? ['다음','메뉴 보기·숨기기','이전'] : ['이전','메뉴 보기·숨기기','다음'];
+      [...hint.children].forEach((span,i) => { span.textContent = labels[i]; });
+      hint.classList.toggle('vertical', vertical());
+      hint.hidden = false;
+      hint.addEventListener('animationend', () => { hint.hidden = true; }, {once:true});
+    }
+    message('불러오는 중…', false, true);
     update();
     dialog.showModal();
     return {
@@ -692,9 +838,11 @@
         pages.replaceChildren(fragment);
         // A list thumbnail opens its own page; preparing continues from there.
         current = Math.max(0, Math.min(items.length - 1, start));
+        get('.title').textContent = mediaItems.title || '';
         arrange();
         message(items.length ? '' : '이 글에는 이미지나 영상이 없어요.');
         update();
+        if (items.length) showHint();
 
       },
       fail(start) {
@@ -736,7 +884,32 @@
     template.innerHTML = await response.text();
     const article = bodyOf(template.content);
     if (!article) throw Error();
-    return collect(article, url.href, publicPost);
+    const items = collect(article, url.href, publicPost);
+    items.title = titleOf(template.content);
+    return items;
+  }
+  function titleOf(doc) {
+    const heading = doc.querySelector('.article-head .title')?.cloneNode(true);
+    heading?.querySelectorAll('.badge').forEach(badge => badge.remove());
+    return heading?.textContent.replace(/\s+/g, ' ').trim() || '';
+  }
+
+  // Remember opened posts so the list can dim them.
+  const seenKey = 'arcaGallery.seen';
+  const postId = href => urlOf(href, location.href)?.pathname.match(/^\/b\/[^/]+\/(\d+)\/?$/)?.[1];
+  function seenPosts() {
+    try { return new Set(JSON.parse(localStorage.getItem(seenKey) || '[]')); } catch { return new Set(); }
+  }
+  function markSeen(href) {
+    const id = postId(href);
+    if (!id) return;
+    const seen = [...seenPosts()].filter(other => other !== id);
+    seen.push(id);
+    try { localStorage.setItem(seenKey, JSON.stringify(seen.slice(-500))); } catch {}
+  }
+  function applySeen(links = document.querySelectorAll('.list-table a.vrow:not(.notice)')) {
+    const seen = seenPosts();
+    for (const link of links) link.classList.toggle('arca-seen', seen.has(postId(link.href)));
   }
 
   const cache = new Map();
@@ -761,11 +934,17 @@
     a.vrow.arca-has-strip { height:auto !important }
     a.vrow.arca-has-strip .vrow-inner { flex-wrap:wrap }
     .arca-strip { display:flex; flex:0 0 100%; width:100%; align-items:center; gap:4px; margin:6px 0 2px; overflow:hidden }
-    .arca-strip button { flex:0 1 72px; aspect-ratio:1; min-width:0; padding:0; border:0; border-radius:6px;
+    .arca-strip button { position:relative; flex:0 1 72px; aspect-ratio:1; min-width:0; padding:0; border:0; border-radius:6px;
       overflow:hidden; background:#8882; cursor:pointer }
+    .arca-strip button.arca-loading { background:linear-gradient(100deg,#8881 30%,#8884 50%,#8881 70%) 0 0/300% 100%;
+      animation:arca-shimmer 1.2s linear infinite }
+    @keyframes arca-shimmer { to { background-position:-150% 0 } }
     .arca-strip button:focus-visible { outline:2px solid currentColor; outline-offset:1px }
     .arca-strip img { display:block; width:100%; height:100%; object-fit:cover }
-    .arca-strip span { flex:none; margin-left:4px; font-size:12px; opacity:.7; font-variant-numeric:tabular-nums }
+    .arca-strip b { position:absolute; right:3px; bottom:3px; padding:1px 5px; border-radius:6px; background:#000b; color:#fff;
+      font-size:11px; font-weight:600; line-height:16px; font-variant-numeric:tabular-nums }
+    a.vrow.arca-seen .vrow-top, a.vrow.arca-seen .arca-strip { opacity:.5 }
+    @media (prefers-reduced-motion:reduce) { .arca-strip button.arca-loading { animation:none } }
     html.arca-no-strip .arca-strip { display:none }`;
   function stripEnabled() {
     try { return localStorage.getItem('arcaGallery.strip') !== 'false'; } catch { return true; }
@@ -821,6 +1000,10 @@
       img.loading = 'lazy';
       img.decoding = 'async';
       img.draggable = false;
+      button.classList.add('arca-loading');
+      const loaded = () => button.classList.remove('arca-loading');
+      img.addEventListener('load', loaded);
+      img.addEventListener('error', () => { if (!img.onerror) loaded(); });
       const sources = item.kind === 'img' ? item.urls : [item.poster];
       if (thumbnail) img.src = thumbnail;
       else if (item.proxyEligible) {
@@ -831,9 +1014,9 @@
       button.append(img);
       strip.append(button);
     }
-    const total = document.createElement('span');
+    const total = document.createElement('b');
     total.textContent = `${items.length}장`;
-    strip.append(total);
+    strip.lastElementChild.append(total);
     const bounds = link.getBoundingClientRect();
     if (bounds.bottom > 0 && bounds.top < innerHeight) blockListUntil = performance.now()+350;
     row.append(strip);
@@ -912,7 +1095,9 @@
     },{rootMargin:'0px 0px 100% 0px'});
     function watch(link) {
       const url = urlOf(link.href, location.href);
-      if (url?.origin === location.origin && postPath.test(url.pathname) && !url.hash) observer.observe(link);
+      if (url?.origin !== location.origin || !postPath.test(url.pathname) || url.hash) return;
+      observer.observe(link);
+      if (link.matches('.list-table a.vrow:not(.notice)')) applySeen([link]);
     }
     document.querySelectorAll('a[href]').forEach(watch);
     new MutationObserver(records => {
@@ -927,6 +1112,7 @@
 
   async function fromList(url, start = 0) {
     reader?.close();
+    markSeen(url.href);
     const view = reader = openReader(url, true);
     try {
       const entry = cache.get(url.href);
@@ -961,7 +1147,7 @@
     reader?.close();
     reader = null;
     if (history.state?.[stateKey]) fromList(new URL(location.href), history.state.start || 0);
-    else { applyStripSetting(); schedule(); }
+    else { applyStripSetting(); applySeen(); schedule(); }
   });
 
   function start() {
@@ -985,8 +1171,11 @@
     const article = bodyOf(document);
     if (!article) return; // Keep login, permission and error pages usable.
     article.querySelectorAll('video').forEach(video => video.pause());
+    markSeen(location.href);
     reader = openReader(new URL(location.href), false);
-    reader.show(collect(article, location.href));
+    const items = collect(article, location.href);
+    items.title = titleOf(document);
+    reader.show(items);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
   else start();
