@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         아카라이브 만화 뷰어
 // @namespace    arca-gallery.local
-// @version      1.2.0
+// @version      1.3.0
 // @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
 // @match        https://arca.live/*
 // @match        https://www.arca.live/*
@@ -70,11 +70,18 @@
         }
       }
       if (kind === 'img') {
-        sources.unshift(el.getAttribute('data-originalurl'), el.getAttribute('data-original'));
-        sources.push(el.currentSrc);
+        const picture = [...(el.closest('picture')?.querySelectorAll('source[srcset]') || [])]
+          .find(source => !source.media || matchMedia(source.media).matches);
         const srcset = el.getAttribute('data-srcset') || el.getAttribute('srcset') ||
-          el.closest('picture')?.querySelector('source[srcset]')?.getAttribute('srcset');
-        if (srcset) sources.push(...srcset.split(',').reverse().map(s => s.trim().split(/\s+/)[0]));
+          picture?.getAttribute('srcset');
+        const density = window.devicePixelRatio || 1;
+        const candidates = (srcset || '').split(',').map(s => s.trim().match(/^(\S+)\s+([\d.]+)(w|x)$/))
+          .filter(Boolean).map(([,url,n,unit]) => ({url, pixels: Number(n) * (unit === 'x' ? innerWidth : 1)}))
+          .sort((a,b) => a.pixels - b.pixels);
+        const fit = candidates.find(c => c.pixels >= innerWidth * density);
+        if (fit) sources.unshift(fit.url);
+        sources.push(el.currentSrc, el.getAttribute('data-originalurl'), el.getAttribute('data-original'));
+        if (candidates.length) sources.push(candidates[candidates.length - 1].url);
       }
       const urls = [...new Set(sources.map(s => urlOf(s, base)?.href).filter(Boolean))];
       if (!urls.length) continue;
