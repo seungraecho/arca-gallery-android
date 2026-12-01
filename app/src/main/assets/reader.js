@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         아카라이브 만화 뷰어
 // @namespace    arca-gallery.local
-// @version      2.1.4
+// @version      2.2.0
 // @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
 // @match        https://arca.live/*
 // @match        https://www.arca.live/*
@@ -256,7 +256,7 @@
     [hidden] { display:none!important }
   `;
 
-  function openReader(url, pushed) {
+  function openReader(url, pushed, sequence) {
     const host = document.createElement('div');
     const root = host.attachShadow({mode:'open'});
     const icon = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -288,13 +288,15 @@
       <label class="switch">페이지 즉시 넘기기 <input class="instant" type="checkbox" checked></label>
       <label class="switch">페이지를 화면에 맞추기 <input class="fit" type="checkbox" checked></label>
       <label class="switch">확대 배율 유지 <input type="checkbox" class="keep"></label>
-      <label class="switch">목록에 사진 미리보기 <input class="strip" type="checkbox" checked></label></div>
+      <label class="switch">목록에 사진 미리보기 <input class="strip" type="checkbox" checked></label>
+      <h2>고급 설정</h2>
+      <label class="switch">자동으로 다음 게시글로 <input class="autoNext" type="checkbox"></label></div>
       <aside class="sheet overview" hidden aria-label="미디어 한눈에 보기"><div class="grab" aria-hidden="true"></div>
       <header><b class="overview-count"></b><button class="expand">크게</button><button class="dismiss">닫기</button></header><div class="thumbs"></div></aside>
       <form class="panel picker" hidden><label>페이지 <input type="number" inputmode="numeric" min="1" required></label>
       <button type="submit">이동</button><button type="button" class="cancel">취소</button></form>
       <div class="end" hidden role="dialog" aria-label="마지막 장"><div class="card"><b>마지막 장이에요</b><p class="end-count"></p>
-      <button class="end-list">목록으로</button><button class="end-first">처음부터 보기</button><button class="end-comments">댓글 보기</button></div></div>
+      <button class="end-list">목록으로</button><button class="end-next" hidden>다음 게시글로 넘어가기</button><button class="end-first">처음부터 보기</button><button class="end-comments">댓글 보기</button></div></div>
       </dialog>`;
     document.body.append(host);
     const get = selector => root.querySelector(selector);
@@ -318,7 +320,7 @@
     keep.onchange = () => { try { localStorage.setItem('arcaGalleryKeepZoom', keep.checked ? '1' : '0'); } catch {} };
     const slider = get('.slider'), overview = get('.overview'), thumbs = get('.thumbs');
     const settings = {};
-    for (const key of ['axis','layout','cover','reverse','snap','instant','fit','strip']) {
+    for (const key of ['axis','layout','cover','reverse','snap','instant','fit','strip','autoNext']) {
       const control = get('.' + key);
       const checkbox = control.type === 'checkbox';
       try {
@@ -479,6 +481,8 @@
     }
     const panelOpen = () => !overview.hidden || !options.hidden || !get('.picker').hidden || !end.hidden;
     function closePanels() {
+      pageRequest?.abort();
+      pageRequest = null;
       options.hidden = get('.picker').hidden = overview.hidden = scrim.hidden = end.hidden = true;
       thumbObserver?.disconnect();
       thumbs.replaceChildren();
@@ -490,11 +494,52 @@
       options.hidden = scrim.hidden = !open;
       get('.menu').setAttribute('aria-expanded', String(open));
     };
+    const nextPost = get('.end-next');
+    let pageRequest;
+    function hasNextPost() {
+      return sequence && (sequence.posts.length || sequence.nextPage);
+    }
+    async function advancePost() {
+      if (!hasNextPost() || pageRequest) return;
+      const request = pageRequest = new AbortController();
+      nextPost.disabled = true;
+      try {
+        while (!sequence.posts.length && sequence.nextPage) {
+          const page = new URL(sequence.nextPage);
+          const response = await fetch(page, {signal:request.signal, credentials:'same-origin', redirect:'error'});
+          if (!response.ok) throw Error('list unavailable');
+          const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+          if (request.signal.aborted) return;
+          const table = doc.querySelector('.list-table');
+          if (!table) throw Error('list unavailable');
+          const more = listSequence(table, page, new Set(sequence.seen));
+          Object.assign(sequence, more);
+        }
+        const href = sequence.posts[0];
+        if (!href) {
+          nextPost.hidden = true;
+          get('.end-count').textContent = '이 목록의 마지막 게시글이에요.';
+          return;
+        }
+        const rest = {...sequence, posts:sequence.posts.slice(1)};
+        history.replaceState({[stateKey]:true, start:0, sequence:rest}, '', href);
+        fromList(new URL(href), 0, rest);
+      } catch {
+        if (!request.signal.aborted) get('.end-count').textContent = '다음 글을 불러오지 못했어요. 다시 시도해 주세요.';
+      } finally {
+        if (pageRequest === request) pageRequest = null;
+        nextPost.disabled = false;
+      }
+    }
+    nextPost.onclick = advancePost;
     function showEnd() {
+      if (pageRequest) return;
       closePanels();
       get('.end-count').textContent = `${items.length}장을 모두 봤어요.`;
       end.hidden = false;
+      nextPost.hidden = !hasNextPost();
       get('.end-list').focus();
+      if (settings.autoNext && !nextPost.hidden) advancePost();
     }
     end.onclick = e => { if (e.target === end) closePanels(); };
     get('.end-first').onclick = () => { closePanels(); jump(0,false); };
@@ -1170,10 +1215,41 @@
     document.addEventListener('visibilitychange', schedule);
   }
 
-  async function fromList(url, start = 0) {
+  function listSequence(table, page, seen, currentRow) {
+    const posts = [];
+    let afterCurrent = !currentRow;
+    for (const row of table.querySelectorAll('a.vrow:not(.notice)')) {
+      const post = urlOf(row.getAttribute('href'), page);
+      if (!post || post.origin !== page.origin || !postPath.test(post.pathname) || post.hash) continue;
+      if (row.hidden || (row.ownerDocument === document && !row.getClientRects().length)) continue;
+      if (row === currentRow) afterCurrent = true;
+      const key = post.pathname.replace(/\/$/, '');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (afterCurrent && row !== currentRow) posts.push(post.href);
+    }
+    let nextPage = null;
+    const current = Number(page.searchParams.get('p') || page.searchParams.get('page') || 1);
+    for (const a of table.ownerDocument.querySelectorAll('.pagination a[href], a[rel="next"]')) {
+      const link = urlOf(a.getAttribute('href'), page);
+      if (!link || link.origin !== page.origin || link.pathname !== page.pathname) continue;
+      if (Number(link.searchParams.get('p') || link.searchParams.get('page')) !== current + 1) continue;
+      // Keep the original tab, search and ranking even if the pager omits a default.
+      for (const key of new Set(page.searchParams.keys())) {
+        if (key === 'p' || key === 'page') continue;
+        link.searchParams.delete(key);
+        for (const value of page.searchParams.getAll(key)) link.searchParams.append(key, value);
+      }
+      nextPage = link.href;
+      break;
+    }
+    return {posts, nextPage, seen:[...seen]};
+  }
+
+  async function fromList(url, start = 0, sequence) {
     reader?.close();
     markSeen(url.href);
-    const view = reader = openReader(url, true);
+    const view = reader = openReader(url, true, sequence);
     try {
       const entry = cache.get(url.href);
       cache.delete(url.href);
@@ -1200,14 +1276,16 @@
     event.preventDefault();
     event.stopImmediatePropagation();
     if (performance.now() < blockListUntil) return;
-    history.pushState({[stateKey]:true, start}, '', url.href);
-    fromList(url, start);
+    const table = link?.matches('a.vrow:not(.notice)') && link.closest('.list-table');
+    const sequence = table && !postPath.test(location.pathname) ? listSequence(table, new URL(location.href), new Set(), link) : null;
+    history.pushState({[stateKey]:true, start, sequence}, '', url.href);
+    fromList(url, start, sequence);
   }, true);
 
   window.addEventListener('popstate', () => {
     reader?.close();
     reader = null;
-    if (history.state?.[stateKey]) fromList(new URL(location.href), history.state.start || 0);
+    if (history.state?.[stateKey]) fromList(new URL(location.href), history.state.start || 0, history.state.sequence);
     else { applyStripSetting(); applySeen(); schedule(); }
   });
 
