@@ -12,7 +12,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--sdk", default=os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT"), required=not (os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT")))
 parser.add_argument("--keystore", type=Path, required=True)
 parser.add_argument("--alias", default="gallery")
-parser.add_argument("--output", type=Path, default=root / "build/arca-gallery-2.2.0.apk")
+parser.add_argument("--output", type=Path, default=root / "build/arca-gallery-2.4.0.apk")
 args = parser.parse_args()
 sdk = Path(args.sdk)
 tools = sdk / "build-tools/36.1.0"
@@ -32,12 +32,14 @@ with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
     classes = tmp / "classes"
     classes.mkdir()
     aapt = tools / ("aapt2" + exe)
+    generated = tmp / "generated"
+    generated.mkdir()
     run(aapt, "compile", "--dir", src / "res", "-o", tmp / "res.zip")
     unsigned = tmp / "unsigned.apk"
     run(aapt, "link", "-I", platform, "--manifest", src / "AndroidManifest.xml",
-        "-A", src / "assets", "-o", unsigned, tmp / "res.zip")
+        "--java", generated, "-A", src / "assets", "-o", unsigned, tmp / "res.zip")
     run(jdk / ("javac" + exe), "--release", "8", "-encoding", "UTF-8", "-classpath", platform,
-        "-d", classes, *sorted((src / "java").rglob("*.java")))
+        "-d", classes, *sorted((src / "java").rglob("*.java")), *sorted(generated.rglob("*.java")))
     run(jdk / ("java" + exe), "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8",
         "--release", "--min-api", "26", "--lib", platform, "--output", tmp, *sorted(classes.rglob("*.class")))
     with zipfile.ZipFile(unsigned, "a") as apk:

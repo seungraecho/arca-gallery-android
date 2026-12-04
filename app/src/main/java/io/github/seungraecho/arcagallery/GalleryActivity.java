@@ -30,6 +30,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
 public final class GalleryActivity extends Activity {
+    private AppUpdate updater;
     private WebView browser;
     private boolean galleryVisible;
     private int modeRevision;
@@ -45,6 +46,7 @@ public final class GalleryActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        updater = new AppUpdate(this, state);
         downloadWorkers.execute(() -> SaveQueue.resume(this));
         screen = new FrameLayout(this);
         screen.setBackgroundColor(Color.rgb(9, 10, 11));
@@ -103,6 +105,10 @@ public final class GalleryActivity extends Activity {
                     String id = uri.getLastPathSegment();
                     String page = view.getUrl();
                     if (req.hasGesture() && page != null && isArca(Uri.parse(page)) && id != null && id.matches("[a-f0-9]{32}")) readDownloads(page,id);
+                    return true;
+                }
+                if ("arcagallery://update".equals(uri.toString())) {
+                    if (req.hasGesture() && view.getUrl() != null && isArca(Uri.parse(view.getUrl()))) updater.check();
                     return true;
                 }
                 if (isArca(uri)) return false;
@@ -248,10 +254,15 @@ public final class GalleryActivity extends Activity {
     }
     @Override public void onBackPressed() { navigateBack(); }
     @Override protected void onSaveInstanceState(Bundle out) {
+        updater.saveState(out);
         super.onSaveInstanceState(out);
         browser.saveState(out);
     }
     @Override protected void onPause() { browser.onPause(); super.onPause(); }
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == AppUpdate.PERMISSION_REQUEST) updater.afterPermission();
+    }
     @Override protected void onResume() { super.onResume(); browser.onResume(); }
     @Override protected void onDestroy() {
         ((FrameLayout) browser.getParent()).removeView(browser);

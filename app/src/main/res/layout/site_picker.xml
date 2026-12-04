@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fitsSystemWindows="true" android:gravity="center" android:orientation="vertical"
+    android:padding="24dp" android:background="#12171C">
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="사이트 선택" android:textSize="24sp" android:textStyle="bold"
+        android:textColor="#F1F4F6" android:layout_marginBottom="24dp"/>
+    <Button android:id="@+id/open_arca" android:layout_width="match_parent"
+        android:layout_height="64dp" android:text="아카라이브" android:textSize="18sp"
+        android:backgroundTint="#273A50"/>
+    <Button android:id="@+id/open_pixiv" android:layout_width="match_parent"
+        android:layout_height="64dp" android:text="Pixiv" android:textAllCaps="false"
+        android:textSize="18sp" android:backgroundTint="#244654" android:layout_marginTop="8dp"/>
+</LinearLayout>

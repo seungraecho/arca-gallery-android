@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         아카라이브 만화 뷰어
 // @namespace    arca-gallery.local
-// @version      2.2.0
+// @version      2.4.0
 // @description  게시글을 선택하면 본문 사진과 영상을 한 장씩 가로로 넘겨 봅니다.
 // @match        https://arca.live/*
 // @match        https://www.arca.live/*
@@ -290,7 +290,9 @@
       <label class="switch">확대 배율 유지 <input type="checkbox" class="keep"></label>
       <label class="switch">목록에 사진 미리보기 <input class="strip" type="checkbox" checked></label>
       <h2>고급 설정</h2>
-      <label class="switch">자동으로 다음 게시글로 <input class="autoNext" type="checkbox"></label></div>
+      <label class="switch">자동으로 다음 게시글로 <input class="autoNext" type="checkbox"></label>
+      <label class="switch">이미지 없는 게시글 자동 건너뛰기 <input class="skipEmpty" type="checkbox"></label>
+      <button class="check-update">앱 업데이트 확인</button></div>
       <aside class="sheet overview" hidden aria-label="미디어 한눈에 보기"><div class="grab" aria-hidden="true"></div>
       <header><b class="overview-count"></b><button class="expand">크게</button><button class="dismiss">닫기</button></header><div class="thumbs"></div></aside>
       <form class="panel picker" hidden><label>페이지 <input type="number" inputmode="numeric" min="1" required></label>
@@ -320,7 +322,7 @@
     keep.onchange = () => { try { localStorage.setItem('arcaGalleryKeepZoom', keep.checked ? '1' : '0'); } catch {} };
     const slider = get('.slider'), overview = get('.overview'), thumbs = get('.thumbs');
     const settings = {};
-    for (const key of ['axis','layout','cover','reverse','snap','instant','fit','strip','autoNext']) {
+    for (const key of ['axis','layout','cover','reverse','snap','instant','fit','strip','autoNext','skipEmpty']) {
       const control = get('.' + key);
       const checkbox = control.type === 'checkbox';
       try {
@@ -494,6 +496,7 @@
       options.hidden = scrim.hidden = !open;
       get('.menu').setAttribute('aria-expanded', String(open));
     };
+    get('.check-update').onclick = () => { location.href = 'arcagallery://update'; };
     const nextPost = get('.end-next');
     let pageRequest;
     function hasNextPost() {
@@ -914,6 +917,13 @@
         message(items.length ? '' : '이 글에는 이미지나 영상이 없어요.');
         update();
         if (items.length) showHint();
+        else if (settings.skipEmpty && sequence) {
+          closePanels();
+          end.hidden = false;
+          nextPost.hidden = !hasNextPost();
+          get('.end-count').textContent = nextPost.hidden ? '이 목록의 마지막 게시글이에요.' : '이미지 없는 게시글을 건너뛰는 중이에요.';
+          if (!nextPost.hidden) advancePost();
+        }
 
       },
       fail(start) {

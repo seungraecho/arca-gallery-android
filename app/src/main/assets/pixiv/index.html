@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src https://i.pximg.net; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Pixiv 갤러리 뷰어</title><link rel="stylesheet" href="/style.css"><script defer src="/reader.js"></script>
+</head>
+<body>
+<main>
+<header><h1>Pixiv 갤러리</h1>
+<form id="search"><input id="word" aria-label="검색 태그" placeholder="작품 태그 검색" type="search" enterkeyhint="search" required maxlength="160"><button>검색</button></form>
+</header>
+<div id="results"><p id="notice" role="status">태그를 검색하고 보고 싶은 작품을 눌러 주세요.</p><div id="grid"></div><button id="more" hidden>더 보기</button></div>
+</main>
+<dialog id="viewer" aria-label="작품 뷰어">
+<div id="stage"></div>
+<div class="top"><button id="back" aria-label="검색 결과로 돌아가기">‹ 목록</button><strong id="title"></strong></div>
+<div class="bottom"><button id="prev" aria-label="이전 장">‹</button><output id="count"></output><button id="next" aria-label="다음 장">›</button></div>
+<div id="info" role="status" hidden><span></span><button id="retry" hidden>다시 시도</button></div>
+</dialog>
+</body>
+</html>
