@@ -12,7 +12,8 @@
 
 (() => {
   'use strict';
-  if (window.top !== window.self || !['https://arca.live', 'https://www.arca.live'].includes(location.origin)) return;
+  const pixiv = location.origin === 'https://appassets.androidplatform.net';
+  if (window.top !== window.self || (!pixiv && !['https://arca.live', 'https://www.arca.live'].includes(location.origin))) return;
   if (window.__arcaGalleryAndroidLoaded) return;
   window.__arcaGalleryAndroidLoaded = true;
 
@@ -256,7 +257,7 @@
     [hidden] { display:none!important }
   `;
 
-  function openReader(url, pushed, sequence) {
+  function openReader(url, pushed, sequence, adapter) {
     const host = document.createElement('div');
     const root = host.attachShadow({mode:'open'});
     const icon = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -303,6 +304,14 @@
     document.body.append(host);
     const get = selector => root.querySelector(selector);
     const dialog = get('dialog'), pages = get('.pages'), status = get('.status');
+    if (adapter) {
+      dialog.setAttribute('aria-label', 'Pixiv 작품 갤러리');
+      get('.article').lastChild.textContent = '작품으로 보기';
+      get('.article').title = '켜면 검색 목록에서 Pixiv 작품 페이지를 엽니다';
+      get('.autoNext').parentNode.firstChild.textContent = '자동으로 다음 작품으로 ';
+      get('.skipEmpty').parentNode.firstChild.textContent = '이미지 없는 작품 자동 건너뛰기 ';
+      get('.end-next').textContent = '다음 작품으로 넘어가기';
+    }
     const prev = get('.prev'), next = get('.next'), count = get('output');
     const controller = new AbortController();
     let items = [], current = 0;
@@ -369,6 +378,7 @@
       pages.classList.toggle('free', !settings.snap);
       pages.classList.toggle('unfit', !settings.fit);
       syncSegments();
+      adapter?.settingsChanged?.(settings);
       get('.cover').disabled = !dual;
       groups = []; groupOf = []; position = [];
       for (let i = 0; i < items.length;) {
@@ -500,6 +510,7 @@
     const nextPost = get('.end-next');
     let pageRequest;
     function hasNextPost() {
+      if (adapter) return adapter.hasNext();
       return sequence && (sequence.posts.length || sequence.nextPage);
     }
     async function advancePost() {
@@ -507,6 +518,14 @@
       const request = pageRequest = new AbortController();
       nextPost.disabled = true;
       try {
+        if (adapter) {
+          const advanced = await adapter.next(request.signal);
+          if (!advanced && !request.signal.aborted) {
+            nextPost.hidden = true;
+            get('.end-count').textContent = '검색 결과의 마지막 작품이에요.';
+          }
+          return;
+        }
         while (!sequence.posts.length && sequence.nextPage) {
           const page = new URL(sequence.nextPage);
           const response = await fetch(page, {signal:request.signal, credentials:'same-origin', redirect:'error'});
@@ -562,6 +581,7 @@
       if (Number.isInteger(n) && n >= 1 && n <= items.length) { closePanels(); jump(n - 1); }
     };
     function openArticle(comments) {
+      if (adapter) { adapter.openArticle(comments); return; }
       const dest = new URL(url);
       dest.searchParams.set('arca_view', 'article');
       dest.hash = comments ? 'comment' : '';
@@ -651,6 +671,7 @@
     }
 
     function leave() {
+      if (adapter) { adapter.leave(); return; }
       if (pushed || (history.length > 1 && urlOf(document.referrer, url)?.origin === location.origin)) history.back();
       else location.assign(url.pathname.split('/').slice(0, 3).join('/'));
     }
@@ -914,14 +935,16 @@
         current = Math.max(0, Math.min(items.length - 1, start));
         get('.title').textContent = mediaItems.title || '';
         arrange();
-        message(items.length ? '' : '이 글에는 이미지나 영상이 없어요.');
+        message(items.length ? '' : adapter ? '이 작품에는 이미지가 없어요.' : '이 글에는 이미지나 영상이 없어요.');
         update();
         if (items.length) showHint();
-        else if (settings.skipEmpty && sequence) {
+        else if (settings.skipEmpty && (sequence || adapter)) {
           closePanels();
           end.hidden = false;
           nextPost.hidden = !hasNextPost();
-          get('.end-count').textContent = nextPost.hidden ? '이 목록의 마지막 게시글이에요.' : '이미지 없는 게시글을 건너뛰는 중이에요.';
+          get('.end-count').textContent = adapter
+            ? (nextPost.hidden ? '검색 결과의 마지막 작품이에요.' : '이미지 없는 작품을 건너뛰는 중이에요.')
+            : (nextPost.hidden ? '이 목록의 마지막 게시글이에요.' : '이미지 없는 게시글을 건너뛰는 중이에요.');
           if (!nextPost.hidden) advancePost();
         }
 
@@ -937,6 +960,13 @@
             if (!controller.signal.aborted) this.show(result,start);
           } catch { button.disabled = false; }
         };
+        status.append(button);
+      },
+      error(text, retry) {
+        message(text);
+        const button = document.createElement('button');
+        button.textContent = '다시 시도';
+        button.onclick = retry;
         status.append(button);
       },
       close() {
@@ -958,6 +988,13 @@
         host.remove();
       }
     };
+  }
+
+  // Pixiv supplies artwork data and site actions; both sites use the exact same viewer.
+  if (pixiv) {
+    window.createPixivGallery = (url, adapter) => openReader(new URL(url), false, null, adapter);
+    window.pixivArticleMode = articleMode;
+    return;
   }
 
   async function readPost(url, signal, publicPost = false) {

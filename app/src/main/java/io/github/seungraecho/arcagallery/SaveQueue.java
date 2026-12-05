@@ -133,7 +133,7 @@ public final class SaveQueue extends android.app.job.JobService {
                 DownloadManager.Request req=new DownloadManager.Request(uri);
                 req.setTitle(name);
                 req.addRequestHeader("User-Agent",row.getString(2));
-                req.addRequestHeader("Referer","https://arca.live/");
+                req.addRequestHeader("Referer","i.pximg.net".equals(uri.getHost()) ? "https://www.pixiv.net/" : "https://arca.live/");
                 String cookie=CookieManager.getInstance().getCookie(uri.toString());
                 if(cookie!=null && !cookie.isEmpty()) req.addRequestHeader("Cookie",cookie);
                 req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,"ArcaGallery/"+name);

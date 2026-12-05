@@ -1,0 +1,11 @@
+{
+  "name": "arca-gallery-viewer-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/pixiv-reader.test.cjs",
+    "test:browser": "node --test tests/viewer-browser.test.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}
