@@ -58,7 +58,7 @@ function reader(fetch) {
         },
         localStorage: {getItem() { return null; }, setItem() {}},
         location: {href:''}, setTimeout, clearTimeout,
-        Image: Element, AbortController, URLSearchParams, fetch,
+        Image: Element, AbortController, URLSearchParams, URL, fetch, navigator:{},
         console: {info() {}}
     });
     vm.runInContext(source, context);
@@ -84,8 +84,8 @@ test('masked works never get a thumbnail or enter the viewer sequence', async ()
         work('3'), work('4', {illustType: 2})
     ]));
     await app.search();
-    assert.equal(app.get('grid').children.length, 2);
-    assert.equal(app.run('search.works.map(work => work.id).join(",")'), '1,3');
+    assert.equal(app.get('grid').children.length, 3);
+    assert.equal(app.run('search.works.map(work => work.id).join(",")'), '1,3,4');
     assert.equal(app.run('search.ended'), true);
 });
 
@@ -205,4 +205,39 @@ test('Japanese input composition does not request incomplete suggestions', async
     app.run('dismissSuggestions()');
     await app.run('completeTags()');
     assert.equal(calls, 1);
+});
+
+test('site tag context preserves encoded tags, animation filters and current page', () => {
+    const app = reader(async () => response([]));
+    const source = app.run("parseGallerySource('https://www.pixiv.net/en/tags/Fate%2FGrandOrder/illustrations?type=ugoira&mode=safe&order=date&p=3')");
+    assert.equal(source.word,'Fate/GrandOrder'); assert.equal(source.endpoint,'illustrations');
+    assert.equal(source.params.type,'ugoira'); assert.equal(source.params.mode,'safe'); assert.equal(source.startPage,2);
+    assert.equal(app.run("parseGallerySource('https://pixiv.net.evil.example/users/12')"),null);
+});
+
+test('author context loads actual author IDs, preserves ordering and filters masked works', async () => {
+    const calls = [];
+    const app = reader(async url => {
+        calls.push(url);
+        if (url.includes('/profile/all')) return {ok:true,json:async () => ({body:{illusts:{10:null,12:null},manga:{11:null}}})};
+        if (url.includes('/profile/illusts')) return {ok:true,json:async () => ({body:{works:{
+            10:work('10'),11:work('11',{isMasked:true}),12:work('12',{illustType:2})
+        }}})};
+        throw Error('unexpected endpoint');
+    });
+    app.run("loadGalleryContext('https://www.pixiv.net/users/55/artworks')");
+    await app.run('search.pending');
+    assert.equal(app.run('search.works.map(work => work.id).join(",")'),'12,10');
+    assert.equal(app.run('search.ended'),true);
+    assert.equal(calls.length,2);
+    assert.match(calls[1],/ids%5B%5D=12/);
+});
+
+test('switching from the site to a tag result starts the matching endpoint automatically', async () => {
+    let requested;
+    const app = reader(async url => {requested=url;return {ok:true,json:async () => ({body:{illust:{data:[],lastPage:1}}})};});
+    app.run("loadGalleryContext('https://www.pixiv.net/tags/%E9%A2%A8%E6%99%AF/illustrations?type=ugoira&mode=safe')");
+    await app.run('search.pending');
+    assert.equal(app.get('word').value,'風景'); assert.match(requested,/\/ajax\/search\/illustrations\//);
+    assert.match(requested,/type=ugoira/);
 });

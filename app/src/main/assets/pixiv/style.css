@@ -18,6 +18,8 @@ input{width:100%;min-height:44px;border:1px solid #49606e;border-radius:10px;pad
 #suggestions small{color:#a7b5bf;font-size:12px;margin-top:2px}
 #results{flex:1;overflow:auto;overscroll-behavior:contain;padding:4px}
 #notice,#more{margin:16px}
+#context{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;font-size:12px;background:#20303b}
+#context button{min-height:36px;font-size:12px;white-space:nowrap}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(30%,122px),1fr));gap:4px}
 .tile{display:block;position:relative;padding:0;overflow:hidden;aspect-ratio:1;border-radius:4px;background:#20303b}
 .tile.seen{opacity:.55}

@@ -3,6 +3,7 @@ const {readFileSync, mkdirSync} = require('node:fs');
 const {join} = require('node:path');
 const {before, after, test} = require('node:test');
 const {chromium} = require('playwright');
+const {zipSync} = require('../app/src/main/assets/pixiv/vendor/fflate-0.8.3.js');
 
 let browser;
 before(async () => { browser = await chromium.launch({channel:process.env.PLAYWRIGHT_CHANNEL || 'chrome'}); });
@@ -16,26 +17,45 @@ const works = [1,2,3].map(id => ({id:String(id), title:'Landscape ' + id,
 async function app(t, options = {}) {
     const context = await browser.newContext({viewport:{width:390,height:844}, hasTouch:true, isMobile:true});
     t.after(() => context.close());
-    const page = await context.newPage(), errors = [], calls = [];
+    const page = await context.newPage(), errors = [], calls = [], requests = [];
+    const data = works.map(work => options.animationFirst && work.id === '1' ? {...work,illustType:2,pageCount:1} : work);
+    const frame = color => Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><rect width="50" height="50" fill="' + color + '"/></svg>');
+    const animation = zipSync({'0.svg':frame('red'),'1.svg':frame('blue')});
     page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => { if (message.text().startsWith('pixiv-animation')) console.warn(message.text()); });
     await page.route('**/*', async route => {
         const url = new URL(route.request().url());
-        if (url.hostname === 'i.pximg.net') return route.fulfill({contentType:'image/svg+xml', body:image});
+        requests.push(url.href);
+        if (url.hostname === 'i.pximg.net') {
+            if (options.originalDelay && /\/\d+-\d+\.png$/.test(url.pathname)) await new Promise(resolve => setTimeout(resolve,options.originalDelay));
+            return route.fulfill({contentType:'image/svg+xml', body:image});
+        }
         if (url.origin !== origin) return route.abort();
         if (url.pathname === '/rpc/cps.php') {
             calls.push(url.searchParams.get('keyword'));
             return route.fulfill({json:{candidates:[{tag_name:'Fate/GrandOrder'}, {tag_name:'ムチムチ', tag_translation:'fat'}]}});
         }
-        if (url.pathname.startsWith('/ajax/search/')) return route.fulfill({json:{body:{illustManga:{data:works, lastPage:1}}}});
+        if (url.pathname.startsWith('/ajax/search/')) {
+            const key = url.pathname.includes('/illustrations/') ? 'illust' : 'illustManga';
+            return route.fulfill({json:{body:{[key]:{data, lastPage:1}}}});
+        }
+        if (url.pathname.includes('/profile/all')) return route.fulfill({json:{body:{illusts:{42:null,43:null},manga:{}}}});
+        if (url.pathname.includes('/profile/illusts')) return route.fulfill({json:{body:{works:{
+            42:{...works[0],id:'42',title:'Artist 42'},43:{...works[1],id:'43',title:'Artist 43'}
+        }}}});
+        if (url.pathname.endsWith('/ugoira_meta')) return route.fulfill({json:{body:{src:'https://i.pximg.net/img-zip-ugoira/img/clip.zip',originalSrc:'https://i.pximg.net/img-zip-ugoira/img/original.zip',mime_type:'image/svg+xml',frames:[{file:'0.svg',delay:200},{file:'1.svg',delay:200}]}}});
+        if (url.pathname === '/ugoira.zip') return route.fulfill({contentType:'application/zip',body:Buffer.from(animation)});
         const match = url.pathname.match(/^\/ajax\/illust\/(\d+)\/pages$/);
         if (match) {
+            if (options.delayPages) await new Promise(resolve => setTimeout(resolve,options.delayPages));
             const id = Number(match[1]), length = options.emptySecond && id === 2 ? 0 : id === 1 ? 5 : 2;
             return route.fulfill({json:{body:Array.from({length}, (_,i) => ({urls:{
                 original:'https://i.pximg.net/' + id + '-' + i + '.png', regular:'https://i.pximg.net/regular-' + id + '-' + i + '.png'
             }}))}});
         }
         const files = {'/index.html':['pixiv/index.html','text/html'], '/reader.js':['pixiv/reader.js','text/javascript'],
-            '/shared-reader.js':['reader.js','text/javascript'], '/style.css':['pixiv/style.css','text/css']};
+            '/shared-reader.js':['reader.js','text/javascript'], '/style.css':['pixiv/style.css','text/css'],
+            '/animation.js':['pixiv/animation.js','text/javascript'], '/vendor/fflate-0.8.3.js':['pixiv/vendor/fflate-0.8.3.js','text/javascript']};
         const file = files[url.pathname];
         if (file) return route.fulfill({contentType:file[1], body:readFileSync(join(assets,file[0]))});
         return route.fulfill({status:404,body:''});
@@ -43,10 +63,12 @@ async function app(t, options = {}) {
     await page.goto(origin + '/index.html');
     await page.locator('#word').fill('landscape');
     await page.locator('#search > button').click();
-    await page.locator('#grid .tile').first().click();
-    await page.waitForFunction(() => document.querySelector('body > div')?.shadowRoot?.querySelector('output').textContent === '1 / 5');
+    if (!options.skipOpen) {
+        await page.locator('#grid .tile').first().click();
+        await page.waitForFunction(expected => document.querySelector('body > div')?.shadowRoot?.querySelector('output').textContent === expected, options.animationFirst ? '1 / 1' : '1 / 5');
+    }
     t.after(() => assert.deepEqual(errors, [], 'no unhandled browser errors'));
-    return {page, calls};
+    return {page, calls, requests};
 }
 const count = page => page.locator('dialog output').textContent();
 async function chrome(page) {
@@ -189,4 +211,62 @@ test('Arca itself still opens the same viewer after the shared entry point was a
     await page.locator('dialog output').waitFor();
     assert.equal(await count(page),'1 / 2');
     await page.touchscreen.tap(350,400); assert.equal(await count(page),'2 / 2');
+});
+
+test('slow originals do not block preview display and reopening reuses artwork metadata', async t => {
+    const {page,requests} = await app(t,{skipOpen:true,delayPages:900,originalDelay:1500});
+    const started = Date.now();
+    await page.locator('#grid .tile').first().click();
+    await page.locator('dialog .pending-preview').waitFor({timeout:600});
+    assert.ok(Date.now()-started < 800, 'the existing thumbnail appears before delayed metadata');
+    await page.waitForFunction(() => document.querySelector('body > div')?.shadowRoot?.querySelector('output').textContent === '1 / 5');
+    const currentImage = page.locator('dialog .pages section').first().locator('img');
+    await currentImage.waitFor();
+    assert.match(await currentImage.getAttribute('src'), /regular-1-0/);
+    await page.waitForFunction(() => document.querySelector('body > div').shadowRoot.querySelector('.pages section img').getAttribute('src').endsWith('/1-0.png'), {timeout:5000});
+    await page.locator('dialog .back').click();
+    await page.locator('#grid .tile').first().click();
+    await page.waitForFunction(() => document.querySelector('body > div')?.shadowRoot?.querySelector('output').textContent === '1 / 5');
+    assert.equal(requests.filter(url => url.includes('/ajax/illust/1/pages')).length,1);
+});
+
+test('gallery immediately adopts the site tag result including Japanese tags and filters', async t => {
+    const {page,requests} = await app(t);
+    await page.locator('dialog .back').click();
+    await page.evaluate(() => loadGalleryContext('https://www.pixiv.net/tags/%E9%A2%A8%E6%99%AF/illustrations?type=ugoira&mode=safe'));
+    await page.waitForFunction(() => !document.getElementById('notice').textContent.includes('불러오는 중'));
+    assert.equal(await page.locator('#word').inputValue(),'風景');
+    assert.match(await page.locator('#context-label').textContent(),/風景/);
+    assert.ok(requests.some(url => url.includes('/ajax/search/illustrations/') && url.includes('type=ugoira') && url.includes('mode=safe')));
+    assert.equal(await page.locator('#grid .tile').count(),3);
+});
+
+test('gallery on an artist page shows that artist instead of an unrelated search', async t => {
+    const {page,requests} = await app(t);
+    await page.locator('dialog .back').click();
+    await page.evaluate(() => loadGalleryContext('https://www.pixiv.net/users/55/artworks'));
+    await page.locator('#grid .tile[data-id="43"]').waitFor();
+    assert.equal(await page.locator('#grid .tile').count(),2);
+    assert.match(await page.locator('#context-label').textContent(),/55/);
+    assert.ok(requests.some(url => url.includes('/ajax/user/55/profile/illusts')));
+    await page.locator('#grid .tile').first().click();
+    await page.waitForFunction(() => document.querySelector('body > div')?.shadowRoot?.querySelector('.title').textContent === 'Artist 43');
+});
+
+test('ugoira is listed, autoplays, pauses, resumes and can save its original ZIP', async t => {
+    const {page} = await app(t,{animationFirst:true});
+    const canvas = page.locator('dialog .animation canvas');
+    await canvas.waitFor({timeout:5000});
+    const pause = page.locator('dialog .animation button');
+    await pause.click(); assert.equal(await pause.textContent(),'재생');
+    const still = await canvas.evaluate(canvas => canvas.toDataURL());
+    await page.waitForTimeout(450);
+    assert.equal(await canvas.evaluate(canvas => canvas.toDataURL()),still);
+    await pause.click();
+    await page.waitForFunction(previous => document.querySelector('body > div').shadowRoot.querySelector('canvas').toDataURL() !== previous,still);
+    await menu(page); await page.locator('dialog .save').click();
+    const files = await page.evaluate(() => [...window.__arcaGalleryDownloads.values()][0].files);
+    assert.equal(files[0].url,'https://i.pximg.net/img-zip-ugoira/img/original.zip');
+    await page.locator('dialog .back').click();
+    assert.equal(await page.locator('dialog canvas').count(),0);
 });

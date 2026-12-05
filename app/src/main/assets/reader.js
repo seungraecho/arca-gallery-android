@@ -70,7 +70,7 @@
     img.referrerPolicy = 'no-referrer';
     img.fetchPriority = 'low';
     item.small = img;
-    img.src = smallUrl(item.urls[0]);
+    img.src = item.previewUrl || smallUrl(item.urls[0]);
     return img;
   }
 
@@ -151,7 +151,12 @@
     section.loading::after { content:''; position:absolute; left:50%; top:50%; width:34px; height:34px; margin:-17px;
       border:3px solid #ffffff26; border-top-color:#c9d1ff; border-radius:50%; animation:spin .8s linear infinite; pointer-events:none }
     @keyframes spin { to { transform:rotate(360deg) } }
-    img,video { display:block; width:100%; height:100%; min-height:0; min-width:0; object-fit:contain }
+    img,video,canvas { display:block; width:100%; height:100%; min-height:0; min-width:0; object-fit:contain }
+    .pending-preview { position:absolute; inset:0 }
+    .animation { position:relative; width:100%; height:100%; min-width:0; min-height:0 }
+    .animation img,.animation canvas { position:absolute; inset:0 }
+    .animation button { position:absolute; bottom:90px; left:12px; background:#181923dd; z-index:2 }
+    .animation p { position:absolute; top:55%; left:5%; right:5%; text-align:center; background:#181923dd }
     iframe { border:0; width:100%; height:100%; max-height:56.25vw }
     button { font:inherit; color:inherit; background:transparent; border:0; padding:0 12px;
       min-width:44px; min-height:44px; cursor:pointer; border-radius:10px; -webkit-tap-highlight-color:transparent }
@@ -304,6 +309,11 @@
     document.body.append(host);
     const get = selector => root.querySelector(selector);
     const dialog = get('dialog'), pages = get('.pages'), status = get('.status');
+    let pendingPreview;
+    if (adapter?.preview) {
+      pendingPreview = new Image(); pendingPreview.className = 'pending-preview';
+      pendingPreview.alt = ''; pendingPreview.src = adapter.preview; get('main').prepend(pendingPreview);
+    }
     if (adapter) {
       dialog.setAttribute('aria-label', 'Pixiv 작품 갤러리');
       get('.article').lastChild.textContent = '작품으로 보기';
@@ -370,6 +380,7 @@
     }
     const chromeShown = () => !dialog.classList.contains('bare');
     let groups = [], groupOf = [], position = [], groupIndex = 0;
+    let scrollTarget = null, scrollTimer;
     const vertical = () => settings.axis === 'y';
     const extent = () => vertical() ? pages.clientHeight : pages.clientWidth;
     function arrange() {
@@ -405,6 +416,9 @@
     function scrollGroup(g,animate) {
       if (!groups[g]) return;
       const offset = position[g] * extent();
+      clearTimeout(scrollTimer);
+      scrollTarget = animate && !settings.instant ? g : null;
+      if (scrollTarget !== null) scrollTimer = setTimeout(() => { scrollTarget = null; },1000);
       pages.scrollTo({left:vertical()?0:offset,top:vertical()?offset:0,behavior:animate && !settings.instant?'smooth':'instant'});
     }
     function select(i) {
@@ -459,7 +473,7 @@
         button.setAttribute('aria-current', String(i===current));
         if (item.kind === 'img' || item.poster || item.urls[0].includes('youtube')) {
           const img = new Image(); img.loading = 'lazy'; img.alt = '';
-          img.src = item.poster || (item.kind === 'img' ? item.urls[0] : 'https://i.ytimg.com/vi/'+new URL(item.urls[0]).pathname.split('/').pop()+'/hqdefault.jpg');
+          img.src = item.poster || (item.kind === 'img' ? item.previewUrl || item.urls[0] : 'https://i.ytimg.com/vi/'+new URL(item.urls[0]).pathname.split('/').pop()+'/hqdefault.jpg');
           button.append(img);
         } else if (item.kind === 'video') {
           const video = document.createElement('video'); video.muted = true; video.playsInline = true;
@@ -644,6 +658,10 @@
     function upgrade(i, small) {
       const item = items[i], slot = pages.children[i];
       if (small !== item.small || upgrades.has(i) || navigator.connection?.saveData) return;
+      if (item.previewUrl && !small.complete) {
+        small.addEventListener('load', () => { if (!controller.signal.aborted) upgrade(i, small); }, {once:true});
+        return;
+      }
       const full = new Image();
       full.alt = small.alt; full.draggable = false;
       full.fetchPriority = i === current ? 'high' : 'auto';
@@ -688,6 +706,11 @@
     window.addEventListener('online',reconnect);
     function mount(index, retry = false) {
       const item = items[index], slot = pages.children[index];
+      if (item.createMedia) {
+        const media = item.createMedia(controller.signal);
+        slot.replaceChildren(media); mounted.set(index, media); return;
+      }
+      if (item.previewUrl && !item.fullOk && !item.small && !navigator.connection?.saveData) prepareSmall(item);
       if (!retry && item.smallOk && !item.fullOk && !item.small && !navigator.connection?.saveData) prepareSmall(item);
       if (retry) release(item);
       const media = videoPreviews.get(item) || item.small || item.preview || document.createElement(item.kind);
@@ -793,6 +816,7 @@
           media.load();
         }
         pages.children[i].replaceChildren();
+        media.disposeGalleryMedia?.();
         mounted.delete(i);
         upgrades.get(i)?.removeAttribute('src'); upgrades.delete(i);
         if (media.localName === 'img' && media !== items[i].small) media.removeAttribute('src');
@@ -827,6 +851,7 @@
     // A swipe turns the page natively; hide the bars, and past the last page offer the end card.
     let swipe = null;
     pages.addEventListener('touchstart', e => {
+      scrollTarget = null; clearTimeout(scrollTimer);
       swipe = e.touches.length === 1 && zoom === 1 ? {x:e.touches[0].clientX, y:e.touches[0].clientY, group:groupIndex} : null;
     }, {passive:true});
     pages.addEventListener('touchend', e => {
@@ -843,6 +868,12 @@
       if (!extent() || !groups.length) return;
       const index = Math.max(0,Math.min(groups.length-1,Math.round((vertical()?pages.scrollTop:pages.scrollLeft)/extent())));
       const logical = settings.reverse ? groups.length-1-index : index;
+      if (scrollTarget !== null) {
+        if (logical !== scrollTarget) return;
+        const offset = vertical() ? pages.scrollTop : pages.scrollLeft;
+        if (Math.abs(offset-position[scrollTarget]*extent()) > 1) return;
+        scrollTarget = null; clearTimeout(scrollTimer);
+      }
       if (logical !== groupIndex) select(groups[logical][0]);
     }, {passive:true});
     const distance = t => Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
@@ -927,6 +958,7 @@
     return {
       signal:controller.signal,
       show(mediaItems, start = 0) {
+        pendingPreview?.remove(); pendingPreview = null;
         items = mediaItems;
         const fragment = document.createDocumentFragment();
         for (const _ of items) fragment.append(document.createElement('section'));
@@ -969,10 +1001,13 @@
         button.onclick = retry;
         status.append(button);
       },
+      refresh() { update(); },
       close() {
+        clearTimeout(scrollTimer);
         delete window.__arcaCloseGalleryPanel; resize.disconnect(); closePanels();
         window.removeEventListener('online',reconnect);
         controller.abort();
+        for (const media of mounted.values()) media.disposeGalleryMedia?.();
         for (const full of upgrades.values()) full.removeAttribute('src');
         upgrades.clear(); host.remove();
         for (const item of items) {

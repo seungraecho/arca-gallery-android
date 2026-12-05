@@ -2,14 +2,15 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src https://i.pximg.net; connect-src 'self'; base-uri 'none'; form-action 'none'">
-<title>Pixiv 갤러리 뷰어</title><link rel="stylesheet" href="/style.css"><script defer src="/shared-reader.js"></script><script defer src="/reader.js"></script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src https://i.pximg.net blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Pixiv 갤러리 뷰어</title><link rel="stylesheet" href="/style.css"><script defer src="/shared-reader.js"></script><script defer src="/vendor/fflate-0.8.3.js"></script><script defer src="/animation.js"></script><script defer src="/reader.js"></script>
 </head>
 <body>
 <main>
 <header><h1>Pixiv 갤러리</h1>
 <form id="search" autocomplete="off"><div class="search-field"><input id="word" aria-label="검색 태그" placeholder="작품 태그 검색" type="search" enterkeyhint="search" required maxlength="160" role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-expanded="false"><div id="suggestions" role="listbox" aria-label="Pixiv 추천 태그" hidden></div></div><button>검색</button></form>
 </header>
+<div id="context" hidden><span id="context-label"></span><button id="all-search" type="button">전체 검색</button></div>
 <div id="results"><p id="notice" role="status">태그를 검색하고 보고 싶은 작품을 눌러 주세요.</p><div id="grid"></div><button id="more" hidden>더 보기</button></div>
 </main>
 </body>

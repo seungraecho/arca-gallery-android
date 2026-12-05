@@ -138,11 +138,17 @@ public final class PixivActivity extends Activity {
                         String path = u.getPath();
                         if ("/shared-reader.js".equals(path))
                             return new WebResourceResponse("text/javascript", "UTF-8", getAssets().open("reader.js"));
-                        if ("/index.html".equals(path) || "/reader.js".equals(path) || "/style.css".equals(path)) {
+                        if ("/index.html".equals(path) || "/reader.js".equals(path) || "/style.css".equals(path)
+                                || "/animation.js".equals(path) || "/vendor/fflate-0.8.3.js".equals(path)) {
                             String type = path.endsWith(".js") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html";
                             return new WebResourceResponse(type, "UTF-8", getAssets().open("pixiv" + path));
                         }
-                        if ("/rpc/cps.php".equals(path) || u.getEncodedPath().matches("/ajax/(illust/[0-9]+(?:/pages)?|search/artworks/[^/]+)"))
+                        if ("/ugoira.zip".equals(path)) {
+                            String archive = u.getQueryParameter("url");
+                            if (archive != null && isPixivImage(archive) && Uri.parse(archive).getPath().matches("/img-zip-ugoira/img/.*\\.zip")) return remote(archive);
+                            return error(403);
+                        }
+                        if ("/rpc/cps.php".equals(path) || u.getEncodedPath().matches("/ajax/(illust/[0-9]+(?:/(pages|ugoira_meta))?|search/(artworks|illustrations|manga)/[^/]+|user/[0-9]+/(profile/(all|illusts)|illusts/(tag|bookmarks)))"))
                             return remote(u.buildUpon().authority("www.pixiv.net").build().toString());
                     }
                     if ("i.pximg.net".equals(u.getHost()) && u.getPort() == -1) return remote(u.toString());
@@ -192,10 +198,8 @@ public final class PixivActivity extends Activity {
         mode.setText(visible ? "사이트" : "갤러리");
         // Re-fetch after account or mute settings changed on the website.
         if (visible) {
-            String path = Uri.parse(browser.getUrl() == null ? HOME : browser.getUrl()).getPath();
-            java.util.regex.Matcher artwork = java.util.regex.Pattern.compile("/(?:[a-z]{2}/)?artworks/([0-9]+)/?").matcher(path == null ? "" : path);
-            String script = artwork.matches() ? "typeof returnToGallery==='function' && returnToGallery('" + artwork.group(1) + "')"
-                : "typeof refreshSearch==='function' && refreshSearch()";
+            String url = browser.getUrl() == null ? HOME : browser.getUrl();
+            String script = "typeof loadGalleryContext==='function' && loadGalleryContext(" + JSONObject.quote(url) + ")";
             web.evaluateJavascript(script, null);
         }
         applyBars();
@@ -279,7 +283,12 @@ public final class PixivActivity extends Activity {
             InputStream stream = new FilterInputStream(c.getInputStream()) {
                 @Override public void close() throws IOException { try { super.close(); } finally { c.disconnect(); } }
             };
-            return new WebResourceResponse(type == null ? "application/octet-stream" : type.split(";")[0], null, stream);
+            java.util.Map<String,String> headers = new java.util.HashMap<>();
+            String cache = c.getHeaderField("Cache-Control");
+            if ("i.pximg.net".equals(new URL(url).getHost()) && cache != null) headers.put("Cache-Control", cache);
+            else headers.put("Cache-Control", "no-store");
+            return new WebResourceResponse(type == null ? "application/octet-stream" : type.split(";")[0], null,
+                200, "OK", headers, stream);
         } catch (IOException e) { c.disconnect(); throw e; }
     }
 
