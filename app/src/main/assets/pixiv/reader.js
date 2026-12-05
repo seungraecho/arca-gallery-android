@@ -50,7 +50,7 @@ async function appendResults(state) {
     const fragment = document.createDocumentFragment();
     for (const work of group.data) {
         const id = String(work.id);
-        if (!/^\d+$/.test(id) || state.ids.has(id) || Number(work.illustType) === 2 || !work.url) continue;
+        if (!/^\d+$/.test(id) || state.ids.has(id) || work.isMasked || Number(work.illustType) === 2 || !work.url) continue;
         state.ids.add(id);
         fragment.append(tile(work, state.works.length));
         state.works.push(work);
@@ -85,16 +85,21 @@ function loadMore(state) {
     return state.pending;
 }
 
-byId('search').onsubmit = e => {
-    e.preventDefault();
-    const word = byId('word').value.trim();
+function refreshSearch() {
+    closeViewer();
+    const word = byId('word').value.trim() || search?.word;
     if (!word) return;
+    byId('word').value = word;
     byId('word').blur();
     search?.controller.abort();
     search = {word, controller:new AbortController(), works:[], ids:new Set(), page:0, ended:false};
     grid.replaceChildren();
     results.scrollTop = 0;
     loadMore(search).catch(() => {});
+}
+byId('search').onsubmit = e => {
+    e.preventDefault();
+    refreshSearch();
 };
 more.onclick = () => loadMore(search).catch(() => {});
 
