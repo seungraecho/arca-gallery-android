@@ -3,6 +3,7 @@ package io.github.seungraecho.arcagallery;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -26,6 +27,9 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Collections;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.json.JSONException;
 
 public final class PixivActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
@@ -38,9 +42,16 @@ public final class PixivActivity extends Activity {
     private boolean galleryVisible;
     private boolean fullscreen;
     private String userAgent;
+    private int viewerRevision;
+    private AppUpdate updater;
+    private final java.util.ArrayList<Runnable> awaitingStorage = new java.util.ArrayList<>();
+    private final java.util.concurrent.ExecutorService downloadWorkers =
+        java.util.concurrent.Executors.newSingleThreadExecutor();
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        updater = new AppUpdate(this, state);
+        downloadWorkers.execute(() -> SaveQueue.resume(this));
         screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
         screen.setBackgroundColor(0xff10161d);
@@ -91,27 +102,53 @@ public final class PixivActivity extends Activity {
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onConsoleMessage(ConsoleMessage msg) {
-                if (galleryVisible && ("viewer:open".equals(msg.message()) || "viewer:close".equals(msg.message()))) {
-                    fullscreen = "viewer:open".equals(msg.message());
-                    applyBars();
+                if (galleryVisible && "arca-gallery:visibility".equals(msg.message())) {
+                    int revision = ++viewerRevision;
+                    web.evaluateJavascript("Boolean(window.__arcaGalleryIsVisible?.())", result -> {
+                        if (revision != viewerRevision || !galleryVisible || isDestroyed()) return;
+                        fullscreen = "true".equals(result);
+                        applyBars();
+                    });
                     return true;
                 }
                 return super.onConsoleMessage(msg);
             }
         });
         web.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) { return true; }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                if (!req.isForMainFrame() || !req.hasGesture() || !isLocalPage()) return true;
+                Uri uri = req.getUrl();
+                if ("pixivgallery".equals(uri.getScheme()) && "artwork".equals(uri.getHost())) {
+                    String id = uri.getLastPathSegment();
+                    if (id != null && id.matches("[0-9]+") && uri.getPathSegments().size() == 1) {
+                        showGallery(false);
+                        browser.loadUrl(HOME + "artworks/" + id + ("1".equals(uri.getQueryParameter("comments")) ? "#comments" : ""));
+                    }
+                } else if ("arcagallery".equals(uri.getScheme()) && "save".equals(uri.getHost())) {
+                    String id = uri.getLastPathSegment();
+                    if (id != null && id.matches("[a-f0-9]{32}") && uri.getPathSegments().size() == 1) readDownloads(id);
+                } else if ("arcagallery://update".equals(uri.toString())) updater.check();
+                return true;
+            }
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
                 Uri u = req.getUrl();
                 if (!"GET".equals(req.getMethod()) || !"https".equals(u.getScheme())) return error(403);
                 try {
-                    if (HOST.equals(u.getHost())) {
+                    if (HOST.equals(u.getHost()) && u.getPort() == -1) {
                         String path = u.getPath();
-                        if ("/index.html".equals(path) || "/reader.js".equals(path) || "/style.css".equals(path)) {
+                        if ("/shared-reader.js".equals(path))
+                            return new WebResourceResponse("text/javascript", "UTF-8", getAssets().open("reader.js"));
+                        if ("/index.html".equals(path) || "/reader.js".equals(path) || "/style.css".equals(path)
+                                || "/animation.js".equals(path) || "/vendor/fflate-0.8.3.js".equals(path)) {
                             String type = path.endsWith(".js") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html";
                             return new WebResourceResponse(type, "UTF-8", getAssets().open("pixiv" + path));
                         }
-                        if (u.getEncodedPath().matches("/ajax/(illust/[0-9]+/pages|search/artworks/[^/]+)"))
+                        if ("/ugoira.zip".equals(path)) {
+                            String archive = u.getQueryParameter("url");
+                            if (archive != null && isPixivImage(archive) && Uri.parse(archive).getPath().matches("/img-zip-ugoira/img/.*\\.zip")) return remote(archive);
+                            return error(403);
+                        }
+                        if ("/rpc/cps.php".equals(path) || u.getEncodedPath().matches("/ajax/(illust/[0-9]+(?:/(pages|ugoira_meta))?|search/(artworks|illustrations|manga)/[^/]+|user/[0-9]+/(profile/(all|illusts)|illusts/(tag|bookmarks)))"))
                             return remote(u.buildUpon().authority("www.pixiv.net").build().toString());
                     }
                     if ("i.pximg.net".equals(u.getHost()) && u.getPort() == -1) return remote(u.toString());
@@ -153,14 +190,78 @@ public final class PixivActivity extends Activity {
     }
 
     private void showGallery(boolean visible) {
+        viewerRevision++;
         galleryVisible = visible;
         fullscreen = false;
         browser.setVisibility(visible ? View.GONE : View.VISIBLE);
         web.setVisibility(visible ? View.VISIBLE : View.GONE);
         mode.setText(visible ? "사이트" : "갤러리");
         // Re-fetch after account or mute settings changed on the website.
-        if (visible) web.evaluateJavascript("typeof refreshSearch==='function' && refreshSearch()", null);
+        if (visible) {
+            String url = browser.getUrl() == null ? HOME : browser.getUrl();
+            String script = "typeof loadGalleryContext==='function' && loadGalleryContext(" + JSONObject.quote(url) + ")";
+            web.evaluateJavascript(script, null);
+        }
         applyBars();
+    }
+
+    private boolean isLocalPage() {
+        String page = web.getUrl();
+        if (page == null) return false;
+        Uri uri = Uri.parse(page);
+        return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && uri.getPort() == -1
+            && "/index.html".equals(uri.getPath());
+    }
+
+    private static boolean isPixivImage(String url) {
+        Uri uri = Uri.parse(url);
+        return "https".equals(uri.getScheme()) && "i.pximg.net".equals(uri.getHost())
+            && uri.getPort() == -1 && uri.getUserInfo() == null;
+    }
+
+    private void readDownloads(String id) {
+        String script = "(()=>{const q=window.__arcaGalleryDownloads;const d=q?.get('" + id + "');q?.delete('" + id + "');return d})()";
+        web.evaluateJavascript(script, json -> {
+            try {
+                JSONObject payload = new JSONObject(json);
+                JSONArray files = payload.getJSONArray("files"), safe = new JSONArray();
+                for (int i = 0; i < files.length(); i++) {
+                    JSONObject file = files.getJSONObject(i);
+                    int page = file.getInt("page");
+                    if (page < 1 || !isPixivImage(file.getString("url"))) continue;
+                    JSONArray alternatives = file.optJSONArray("alternatives"), filtered = new JSONArray();
+                    if (alternatives != null) for (int j = 0; j < alternatives.length(); j++) {
+                        String url = alternatives.getString(j);
+                        if (isPixivImage(url)) filtered.put(url);
+                    }
+                    safe.put(new JSONObject().put("url", file.getString("url")).put("page", page).put("alternatives", filtered));
+                }
+                if (isDestroyed() || safe.length() == 0) return;
+                Runnable submit = () -> downloadWorkers.execute(() -> {
+                    try {
+                        int count = SaveQueue.add(this, safe, "pixiv-" + id, userAgent);
+                        runOnUiThread(() -> Toast.makeText(this, "저장 대기열에 " + count + "개 추가", Toast.LENGTH_LONG).show());
+                    } catch (RuntimeException e) {
+                        runOnUiThread(() -> Toast.makeText(this, "저장 대기열을 열 수 없어요.", Toast.LENGTH_LONG).show());
+                    }
+                });
+                if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                    awaitingStorage.add(submit);
+                    if (awaitingStorage.size() == 1) requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 41);
+                } else submit.run();
+            } catch (JSONException e) {
+                Toast.makeText(this, "저장할 이미지를 찾지 못했어요.", Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != 41) return;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            for (Runnable submit : awaitingStorage) submit.run();
+        } else Toast.makeText(this, "다운로드 폴더에 저장하려면 저장 권한이 필요해요.", Toast.LENGTH_LONG).show();
+        awaitingStorage.clear();
     }
 
     private WebResourceResponse remote(String url) throws IOException {
@@ -182,7 +283,12 @@ public final class PixivActivity extends Activity {
             InputStream stream = new FilterInputStream(c.getInputStream()) {
                 @Override public void close() throws IOException { try { super.close(); } finally { c.disconnect(); } }
             };
-            return new WebResourceResponse(type == null ? "application/octet-stream" : type.split(";")[0], null, stream);
+            java.util.Map<String,String> headers = new java.util.HashMap<>();
+            String cache = c.getHeaderField("Cache-Control");
+            if ("i.pximg.net".equals(new URL(url).getHost()) && cache != null) headers.put("Cache-Control", cache);
+            else headers.put("Cache-Control", "no-store");
+            return new WebResourceResponse(type == null ? "application/octet-stream" : type.split(";")[0], null,
+                200, "OK", headers, stream);
         } catch (IOException e) { c.disconnect(); throw e; }
     }
 
@@ -216,6 +322,7 @@ public final class PixivActivity extends Activity {
     }
     @Override public void onBackPressed() { back(); }
     @Override protected void onSaveInstanceState(Bundle state) {
+        updater.saveState(state);
         super.onSaveInstanceState(state);
         Bundle history = new Bundle();
         browser.saveState(history);
@@ -232,7 +339,13 @@ public final class PixivActivity extends Activity {
         browser.onResume();
         web.onResume();
     }
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == AppUpdate.PERMISSION_REQUEST) updater.afterPermission();
+    }
     @Override protected void onDestroy() {
+        awaitingStorage.clear();
+        downloadWorkers.shutdown();
         browser.destroy();
         web.destroy();
         super.onDestroy();

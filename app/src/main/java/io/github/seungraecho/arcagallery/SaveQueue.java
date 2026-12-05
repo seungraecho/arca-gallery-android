@@ -129,11 +129,11 @@ public final class SaveQueue extends android.app.job.JobService {
                 String path=uri.getLastPathSegment();
                 String ext=path==null?"":path.substring(path.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
                 String name=String.format(Locale.ROOT,"%s-%03d%s%s",batch,page,attempt==0?"":"-r"+attempt,
-                    ext.matches("jpg|jpeg|png|gif|webp|avif|bmp|svg|mp4|webm|mov|m4v|ogv")?"."+ext:"");
+                    ext.matches("jpg|jpeg|png|gif|webp|avif|bmp|svg|mp4|webm|mov|m4v|ogv|zip")?"."+ext:"");
                 DownloadManager.Request req=new DownloadManager.Request(uri);
                 req.setTitle(name);
                 req.addRequestHeader("User-Agent",row.getString(2));
-                req.addRequestHeader("Referer","https://arca.live/");
+                req.addRequestHeader("Referer","i.pximg.net".equals(uri.getHost()) ? "https://www.pixiv.net/" : "https://arca.live/");
                 String cookie=CookieManager.getInstance().getCookie(uri.toString());
                 if(cookie!=null && !cookie.isEmpty()) req.addRequestHeader("Cookie",cookie);
                 req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,"ArcaGallery/"+name);
