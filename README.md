@@ -42,7 +42,7 @@ JDK 17 이상, Python 3.9 이상, Android SDK Platform 36과 Build Tools 36.1.0�
 python build.py --keystore /path/to/release.p12 --alias gallery
 ```
 
-결과는 `build/arca-gallery-2.6.1.apk`에 생성됩니다. 기존 앱을 유지하며 업데이트하려면 기존 APK와 같은 키로 서명해야 합니다. 다른 키로 서명한 APK는 기존 앱을 덮어쓸 수 없습니다. 서명 키와 비밀번호는 저장소에 포함하지 않습니다.
+결과는 `build/arca-gallery-2.6.2.apk`에 생성됩니다. 기존 앱을 유지하며 업데이트하려면 기존 APK와 같은 키로 서명해야 합니다. 다른 키로 서명한 APK는 기존 앱을 덮어쓸 수 없습니다. 서명 키와 비밀번호는 저장소에 포함하지 않습니다.
 
 ## 검증
 

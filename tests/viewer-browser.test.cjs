@@ -109,6 +109,15 @@ test('page slider, jump picker, three-column overview and sheet expansion select
     assert.equal(await count(page), '5 / 5');
 });
 
+test('header opens the next artwork from a middle page', async t => {
+    const {page} = await app(t);
+    await jump(page, 3);
+    await chrome(page);
+    await page.getByRole('button', {name:'다음글로', exact:true}).click();
+    await page.waitForFunction(() => document.querySelector('body > div')?.shadowRoot?.querySelector('.title').textContent === 'Landscape 2');
+    assert.equal(await count(page), '1 / 2');
+});
+
 test('last page offers list, next artwork, restart and comments instead of silently advancing', async t => {
     const {page} = await app(t);
     await jump(page, 5); await page.locator('dialog .next').click();

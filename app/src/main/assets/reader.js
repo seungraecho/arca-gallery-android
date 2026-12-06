@@ -169,7 +169,7 @@
     .top { top:0; display:flex; align-items:center; gap:4px; min-height:52px; box-sizing:border-box;
       padding:max(4px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) 12px max(4px,env(safe-area-inset-left));
       background:linear-gradient(#000000d9 55%,#0000) }
-    .top .back { font-size:15px; padding:0 10px; white-space:nowrap }
+    .top button { flex:none; font-size:15px; padding:0 10px; white-space:nowrap }
     .top h1 { flex:1; min-width:0; margin:0; font-size:15px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
     footer { bottom:0; display:flex; flex-direction:column; gap:2px; box-sizing:border-box;
       padding:14px max(12px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
@@ -270,7 +270,7 @@
       <main><div class="pages"></div><div class="status busy" role="status"></div></main>
       <div class="hint" hidden aria-hidden="true"><span>이전</span><span>메뉴 보기·숨기기</span><span>다음</span></div>
       <span class="mini" aria-hidden="true"></span>
-      <header class="top"><button class="back" aria-label="목록으로 돌아가기">‹ 목록</button><h1 class="title"></h1></header>
+      <header class="top"><button class="back" aria-label="목록으로 돌아가기">‹ 목록</button><h1 class="title"></h1><button class="top-next" hidden>다음글로</button></header>
       <footer><input class="slider" type="range" min="1" step="1" aria-label="페이지 조절">
       <div class="bar"><button class="menu" aria-expanded="false" aria-label="메뉴">☰</button>
       <nav aria-label="미디어 이동"><button class="prev" aria-label="이전 항목">‹</button>
@@ -522,6 +522,8 @@
     };
     get('.check-update').onclick = () => { location.href = 'arcagallery://update'; };
     const nextPost = get('.end-next');
+    const topNext = get('.top-next');
+    topNext.hidden = !hasNextPost();
     let pageRequest;
     function hasNextPost() {
       if (adapter) return adapter.hasNext();
@@ -530,12 +532,12 @@
     async function advancePost() {
       if (!hasNextPost() || pageRequest) return;
       const request = pageRequest = new AbortController();
-      nextPost.disabled = true;
+      topNext.disabled = nextPost.disabled = true;
       try {
         if (adapter) {
           const advanced = await adapter.next(request.signal);
           if (!advanced && !request.signal.aborted) {
-            nextPost.hidden = true;
+            topNext.hidden = nextPost.hidden = true;
             get('.end-count').textContent = '검색 결과의 마지막 작품이에요.';
           }
           return;
@@ -553,7 +555,7 @@
         }
         const href = sequence.posts[0];
         if (!href) {
-          nextPost.hidden = true;
+          topNext.hidden = nextPost.hidden = true;
           get('.end-count').textContent = '이 목록의 마지막 게시글이에요.';
           return;
         }
@@ -561,13 +563,16 @@
         history.replaceState({[stateKey]:true, start:0, sequence:rest}, '', href);
         fromList(new URL(href), 0, rest);
       } catch {
-        if (!request.signal.aborted) get('.end-count').textContent = '다음 글을 불러오지 못했어요. 다시 시도해 주세요.';
+        if (!request.signal.aborted) {
+          topNext.textContent = '다음글 재시도';
+          get('.end-count').textContent = '다음 글을 불러오지 못했어요. 다시 시도해 주세요.';
+        }
       } finally {
         if (pageRequest === request) pageRequest = null;
-        nextPost.disabled = false;
+        topNext.disabled = nextPost.disabled = false;
       }
     }
-    nextPost.onclick = advancePost;
+    topNext.onclick = nextPost.onclick = advancePost;
     function showEnd() {
       if (pageRequest) return;
       closePanels();
