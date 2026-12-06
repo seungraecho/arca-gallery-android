@@ -231,6 +231,7 @@ test('author context loads actual author IDs, preserves ordering and filters mas
     assert.equal(app.run('search.ended'),true);
     assert.equal(calls.length,2);
     assert.match(calls[1],/ids%5B%5D=12/);
+    assert.match(calls[1],/is_first_page=1(?:&|$)/);
 });
 
 test('switching from the site to a tag result starts the matching endpoint automatically', async () => {
@@ -240,4 +241,19 @@ test('switching from the site to a tag result starts the matching endpoint autom
     await app.run('search.pending');
     assert.equal(app.get('word').value,'風景'); assert.match(requested,/\/ajax\/search\/illustrations\//);
     assert.match(requested,/type=ugoira/);
+});
+
+test('mobile search carries the site request filters and endpoint into gallery pagination', async () => {
+    const calls = [];
+    const app = reader(async url => { calls.push(new URL(url, 'https://www.pixiv.net')); return response([work('1')], 5); });
+    app.run("loadGalleryContext('https://www.pixiv.net/search?q=blue+sky', 'https://www.pixiv.net/ajax/search/manga/blue%20sky?s_mode=s_tag_full&mode=safe&ai_type=1&csw=1&order=popular_d&p=2')");
+    await app.run('search.pending');
+    await app.run('loadMore(search)');
+    assert.equal(app.get('word').value, 'blue sky');
+    assert.deepEqual(calls.map(url => url.searchParams.get('p')), ['2','3']);
+    for (const url of calls) {
+        assert.equal(url.pathname, '/ajax/search/manga/blue%20sky');
+        for (const [key, value] of Object.entries({s_mode:'s_tag_full',mode:'safe',ai_type:'1',csw:'1',order:'popular_d'}))
+            assert.equal(url.searchParams.get(key), value);
+    }
 });

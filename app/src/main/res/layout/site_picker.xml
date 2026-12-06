@@ -11,4 +11,8 @@
     <Button android:id="@+id/open_pixiv" android:layout_width="match_parent"
         android:layout_height="64dp" android:text="Pixiv" android:textAllCaps="false"
         android:textSize="18sp" android:backgroundTint="#244654" android:layout_marginTop="8dp"/>
+    <Button android:id="@+id/check_update" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:minHeight="48dp"
+        style="?android:attr/borderlessButtonStyle" android:text="앱 업데이트 확인"
+        android:textColor="#D3E5F1" android:layout_marginTop="16dp"/>
 </LinearLayout>

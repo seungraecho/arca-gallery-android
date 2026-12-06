@@ -34,7 +34,8 @@ import org.json.JSONException;
 public final class PixivActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String HOME = "https://www.pixiv.net/";
-    private static final String LOGIN = "https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F";
+    // Keep the exact search request per site URL, including Pixiv's account defaults.
+    private final android.util.LruCache<String, String> siteSearches = new android.util.LruCache<>(32);
     private WebView browser;
     private WebView web;
     private LinearLayout screen, toolbar;
@@ -58,7 +59,6 @@ public final class PixivActivity extends Activity {
         toolbar = new LinearLayout(this);
         screen.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
         Button home = button("Pixiv 홈");
-        Button login = button("로그인");
         mode = button("갤러리");
         FrameLayout content = new FrameLayout(this);
         screen.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -73,6 +73,19 @@ public final class PixivActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         browser.setWebChromeClient(new WebChromeClient());
         browser.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                Uri uri = req.getUrl();
+                if ("www.pixiv.net".equals(uri.getHost()) && "https".equals(uri.getScheme())
+                        && uri.getEncodedPath().matches("/ajax/search/(artworks|illustrations|manga)/[^/]+")) {
+                    for (java.util.Map.Entry<String, String> header : req.getRequestHeaders().entrySet()) {
+                        if ("Referer".equalsIgnoreCase(header.getKey())) {
+                            siteSearches.put(header.getValue(), uri.toString());
+                            break;
+                        }
+                    }
+                }
+                return null;
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
                 if (!req.isForMainFrame()) return false;
                 Uri uri = req.getUrl();
@@ -92,7 +105,6 @@ public final class PixivActivity extends Activity {
             }
         });
         home.setOnClickListener(v -> { showGallery(false); browser.loadUrl(HOME); });
-        login.setOnClickListener(v -> { showGallery(false); browser.loadUrl(LOGIN); });
         mode.setOnClickListener(v -> showGallery(!galleryVisible));
         screen.setOnApplyWindowInsetsListener((v, insets) -> {
             int top = fullscreen ? 0 : insets.getSystemWindowInsetTop();
@@ -199,7 +211,8 @@ public final class PixivActivity extends Activity {
         // Re-fetch after account or mute settings changed on the website.
         if (visible) {
             String url = browser.getUrl() == null ? HOME : browser.getUrl();
-            String script = "typeof loadGalleryContext==='function' && loadGalleryContext(" + JSONObject.quote(url) + ")";
+            String request = siteSearches.get(Uri.parse(url).buildUpon().fragment(null).build().toString());
+            String script = "typeof loadGalleryContext==='function' && loadGalleryContext(" + JSONObject.quote(url) + "," + JSONObject.quote(request == null ? "" : request) + ")";
             web.evaluateJavascript(script, null);
         }
         applyBars();

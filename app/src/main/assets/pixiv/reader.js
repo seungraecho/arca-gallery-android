@@ -106,7 +106,7 @@ async function appendResults(state) {
                     ...Object.keys(source.category === 'illustrations' ? {} : profile.manga || {})
                 ])].filter(id => /^\d+$/.test(id)).sort((a,b) => source.order === 'date' ? Number(a)-Number(b) : Number(b)-Number(a));
             }
-            const ids = state.authorIds.slice(offset, offset+48), params = new URLSearchParams({work_category:'illustManga',is_first_page:String(number === 1),lang:'ko'});
+            const ids = state.authorIds.slice(offset, offset+48), params = new URLSearchParams({work_category:'illustManga',is_first_page:number === 1 ? '1' : '0',lang:'ko'});
             for (const id of ids) params.append('ids[]', id);
             const body = ids.length ? await json('/ajax/user/' + source.id + '/profile/illusts?' + params, state.controller.signal) : {works:{}};
             data = ids.map(id => body.works?.[id]).filter(Boolean); ended = offset+48 >= state.authorIds.length;
@@ -250,19 +250,31 @@ async function returnToGallery(id) {
     } catch { if (!request.signal.aborted) notice.textContent = '작품을 열지 못했어요. 태그로 다시 검색해 주세요.'; }
 }
 
-function parseGallerySource(value) {
+function parseGallerySource(value, siteRequestUrl) {
     const url = new URL(value);
     if (url.protocol !== 'https:' || !(url.hostname === 'pixiv.net' || url.hostname.endsWith('.pixiv.net'))) return null;
     const parts = url.pathname.split('/').filter(Boolean);
     if (/^[a-z]{2}$/.test(parts[0] || '')) parts.shift();
     const startPage = Math.max(0, Math.min(999, (Number(url.searchParams.get('p')) || 1) - 1));
     if (parts[0] === 'artworks' && /^\d+$/.test(parts[1])) return {kind:'artwork', id:parts[1]};
-    if (parts[0] === 'tags' && parts[1]) {
-        const endpoint = ['illustrations','manga'].includes(parts[2]) ? parts[2] : 'artworks';
+    const mobileSearch = parts[0] === 'search';
+    const word = mobileSearch ? url.searchParams.get('q') : parts[0] === 'tags' && parts[1] && decodeURIComponent(parts[1]);
+    if (word) {
+        let endpoint = ['illustrations','manga'].includes(parts[2]) ? parts[2] : 'artworks';
+        let options = url.searchParams;
+        if (siteRequestUrl) {
+            const request = new URL(siteRequestUrl);
+            const match = request.pathname.match(/^\/ajax\/search\/(artworks|illustrations|manga)\/([^/]+)$/);
+            if (request.origin === 'https://www.pixiv.net' && match && decodeURIComponent(match[2]) === word) {
+                endpoint = match[1]; options = request.searchParams;
+            }
+        }
         const params = {order:'date_d', mode:'all', s_mode:'s_tag', type:'all'};
-        for (const key of ['order','mode','s_mode','type','wlt','wgt','hlt','hgt','ratio','scd','ecd','tool','work_lang','blt','bgt','ai_type'])
-            if (url.searchParams.has(key)) params[key] = url.searchParams.get(key);
-        return {kind:'tag', word:decodeURIComponent(parts[1]), endpoint, params, startPage};
+        for (const [key, value] of options) {
+            if (!['q','word','p','lang','__proto__','constructor','prototype'].includes(key)) params[key] = value;
+        }
+        const page = Math.max(0, (Number(options.get('p')) || 1) - 1);
+        return {kind:'tag', word, endpoint, params, startPage:page};
     }
     if (parts[0] === 'users' && /^\d+$/.test(parts[1])) return {
         kind:'author', id:parts[1], category:parts[2], bookmarks:parts[2] === 'bookmarks',
@@ -271,9 +283,9 @@ function parseGallerySource(value) {
     };
     return null;
 }
-function loadGalleryContext(url) {
+function loadGalleryContext(url, siteRequestUrl) {
     let source;
-    try { source = parseGallerySource(url); } catch {}
+    try { source = parseGallerySource(url, siteRequestUrl); } catch {}
     if (!source) { refreshSearch(); return; }
     if (source.kind === 'artwork') { returnToGallery(source.id); return; }
     contextSource = source;
